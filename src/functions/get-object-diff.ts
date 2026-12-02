@@ -2,6 +2,8 @@ import { keys, hasOwn, toStringTag } from './utils';
 
 export function getObjectDiff(a: any, b: any, rv?: any, prfx?: string) {
   // Compares objects a and b and produces a diff object.
+  a = a == null ? {} : a;
+  b = b == null ? {} : b;
   rv = rv || {};
   prfx = prfx || '';
   keys(a).forEach((prop) => {

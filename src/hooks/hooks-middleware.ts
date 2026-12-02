@@ -154,7 +154,8 @@ export const hooksMiddleware: Middleware<DBCore> = {
                         } else {
                           ctx.onsuccess &&
                             ctx.onsuccess(
-                              req.type === 'put' && existingValues[i] // the put resulted in an update
+                              req.type === 'put' &&
+                                existingValues[i] !== undefined // the put resulted in an update
                                 ? req.values[i] // update hooks expects existing value
                                 : primKey // create hooks expects primary key
                             );
