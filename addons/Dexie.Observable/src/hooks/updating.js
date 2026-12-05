@@ -13,7 +13,11 @@ export default function initUpdatingHook(db, tableName) {
     // Therefore we may do that kind of optimization here - to not add change entries if
     // there's nothing to change.
     var anythingChanged = false;
-    var newObj = Dexie.deepClone(oldObj);
+    // A stored record value may legally be null. Reading key paths or
+    // cloning null would throw, so treat it as an empty object here. The
+    // original oldObj is still reported on the change entry below.
+    var oldObjOrEmpty = oldObj == null ? {} : oldObj;
+    var newObj = Dexie.deepClone(oldObjOrEmpty);
     for (var propPath in mods) {
       var mod = mods[propPath];
       if (typeof mod === 'undefined') {
@@ -21,7 +25,7 @@ export default function initUpdatingHook(db, tableName) {
         modsWithoutUndefined[propPath] = null; // Null is as close we could come to deleting a property when not allowing undefined.
         anythingChanged = true;
       } else {
-        var currentValue = Dexie.getByKeyPath(oldObj, propPath);
+        var currentValue = Dexie.getByKeyPath(oldObjOrEmpty, propPath);
         if (
           mod !== currentValue &&
           JSON.stringify(mod) !== JSON.stringify(currentValue)
