@@ -18,22 +18,26 @@ export default function initUpdatingHook(db, tableName) {
     // original oldObj is still reported on the change entry below.
     var oldObjOrEmpty = oldObj == null ? {} : oldObj;
     var newObj = Dexie.deepClone(oldObjOrEmpty);
+    var hasRootReplacement = false;
+    var rootReplacementValue;
     for (var propPath in mods) {
       var mod = mods[propPath];
-      if (propPath === '') {
+      if (
+        propPath === '' &&
+        mod !== undefined &&
+        (oldObj == null) !== (mod == null)
+      ) {
         // Whole-value replacement reported by getObjectDiff() under the
-        // root key path when the property diff is otherwise empty (e.g.
-        // null -> {} or {} -> null). The whole value changed, so record
-        // an UPDATE even though there are no property mods to persist:
-        // the new value is carried by this change's obj below. Redundant
-        // whole-value updates (e.g. null -> null) are skipped.
-        if (
-          mod !== oldObj &&
-          JSON.stringify(mod) !== JSON.stringify(oldObj)
-        ) {
-          newObj = mod == null ? null : Dexie.deepClone(mod);
-          anythingChanged = true;
-        }
+        // root key path when exactly one side is nullish (e.g. null -> {}
+        // or {x: 1} -> null). Exactly one of oldObj and mod is nullish
+        // here, which distinguishes the root entry from a literal ''
+        // property change between two non-null values. Defer applying it
+        // until after the loop so property deletions are not applied to
+        // a null newObj. The new value is carried by this change's obj
+        // below, not by mods. A redundant null -> null update produces
+        // no root entry and is skipped.
+        hasRootReplacement = true;
+        rootReplacementValue = mod;
       } else if (typeof mod === 'undefined') {
         Dexie.delByKeyPath(newObj, propPath);
         modsWithoutUndefined[propPath] = null; // Null is as close we could come to deleting a property when not allowing undefined.
@@ -49,6 +53,13 @@ export default function initUpdatingHook(db, tableName) {
           anythingChanged = true;
         }
       }
+    }
+    if (hasRootReplacement) {
+      newObj =
+        rootReplacementValue == null
+          ? null
+          : Dexie.deepClone(rootReplacementValue);
+      anythingChanged = true;
     }
     if (anythingChanged) {
       var change = {
