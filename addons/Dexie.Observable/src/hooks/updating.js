@@ -20,7 +20,21 @@ export default function initUpdatingHook(db, tableName) {
     var newObj = Dexie.deepClone(oldObjOrEmpty);
     for (var propPath in mods) {
       var mod = mods[propPath];
-      if (typeof mod === 'undefined') {
+      if (propPath === '') {
+        // Whole-value replacement reported by getObjectDiff() under the
+        // root key path when the property diff is otherwise empty (e.g.
+        // null -> {} or {} -> null). The whole value changed, so record
+        // an UPDATE even though there are no property mods to persist:
+        // the new value is carried by this change's obj below. Redundant
+        // whole-value updates (e.g. null -> null) are skipped.
+        if (
+          mod !== oldObj &&
+          JSON.stringify(mod) !== JSON.stringify(oldObj)
+        ) {
+          newObj = mod == null ? null : Dexie.deepClone(mod);
+          anythingChanged = true;
+        }
+      } else if (typeof mod === 'undefined') {
         Dexie.delByKeyPath(newObj, propPath);
         modsWithoutUndefined[propPath] = null; // Null is as close we could come to deleting a property when not allowing undefined.
         anythingChanged = true;
