@@ -371,7 +371,7 @@ asyncTest('should create an UPDATE change when a stored null is replaced with Na
       strictEqual(changes[0].type, UPDATE, 'UPDATE type');
       strictEqual(changes[0].key, KEY, 'Key should match');
       strictEqual(changes[0].oldObj, null, 'oldObj should be null');
-      ok(isNaN(changes[0].obj), 'obj should be NaN');
+      ok(Number.isNaN(changes[0].obj), 'obj should be NaN');
     })
     .catch(function (err) {
       ok(false, 'Error: ' + err);
