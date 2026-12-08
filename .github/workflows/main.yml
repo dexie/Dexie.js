@@ -14,6 +14,32 @@ env:
   LT_ACCESS_KEY: ${{ secrets.LT_ACCESS_KEY }}
 
 jobs:
+  # The core build alone does not type-check the cloud addon against the new
+  # declarations. Catch source-only regressions before downstream Cloud E2E CI.
+  cloud-addon-build:
+    name: Build cloud addon against source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 10
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: 'pnpm'
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build core and test declarations
+        run: pnpm build && pnpm test:typings
+      - name: Build y-dexie
+        run: pnpm --dir addons/y-dexie build
+      - name: Build cloud addon
+        run: pnpm --dir addons/dexie-cloud build
+
   test:
     runs-on: ubuntu-latest
     strategy:
