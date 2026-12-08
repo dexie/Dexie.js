@@ -1,4 +1,12 @@
-import { UpdateSpec } from '../../dist/dexie';
+import { KeyPaths, UpdateSpec } from '../../dist/dexie';
+
+// Comparing generic paths inside an array callback used to overflow TypeScript
+// 5.9's variance-marker stack (as in Cloud PermissionChecker.update()).
+// Keep the array callback: a direct comparison of one KeyPaths<T> does not
+// reproduce the compiler regression.
+export function keyPathsVarianceRegression<T>(...props: KeyPaths<T>[]): boolean {
+  return props.every(prop => prop !== 'owner');
+}
 
 // Issue 1714:
 interface WithArray {

@@ -19,8 +19,8 @@ type KeyPathIgnoreObject =
   | { whenLoaded: Promise<any> }; // Y.Doc
 
 // Check the depth before expanding the mapped type. Keeping this conditional
-// inside it makes TypeScript 5.9 recurse through variance markers when comparing
-// generic Table types that use these paths (for example in dexie-cloud-addon).
+// inside it overflows TypeScript 5.9's variance-marker stack when generic paths
+// are compared in array callbacks (for example in dexie-cloud-addon).
 export type KeyPaths<
   T,
   MAXDEPTH = 'II',
