@@ -1,4 +1,12 @@
-import { UpdateSpec } from '../../dist/dexie';
+import { KeyPaths, UpdateSpec } from '../../dist/dexie';
+
+// Comparing generic paths inside an array callback used to overflow TypeScript
+// 5.9's variance-marker stack (as in Cloud PermissionChecker.update()).
+// Keep the array callback: a direct comparison of one KeyPaths<T> does not
+// reproduce the compiler regression.
+export function keyPathsVarianceRegression<T>(...props: KeyPaths<T>[]): boolean {
+  return props.every(prop => prop !== 'owner');
+}
 
 // Issue 1714:
 interface WithArray {
@@ -68,4 +76,29 @@ interface Post {
 }
 const specAuthorPost: UpdateSpec<Author> = {
   'posts.0.title': 'new title',
+};
+
+// Recursive array paths must remain bounded after the compiler-recursion fix.
+const specTreeNodeGrandchild: UpdateSpec<TreeNode> = {
+  'children.0.children.0.name': 'new grandchild name',
+};
+const specTreeNodeTooDeep: UpdateSpec<TreeNode> = {
+  // @ts-expect-error: traversing a third array element exceeds the default depth.
+  'children.0.children.0.children.0.name': 'too deep',
+};
+const specTreeNodeWrongValue: UpdateSpec<TreeNode> = {
+  // @ts-expect-error: leaf values must still be checked.
+  'children.0.name': 42,
+};
+
+interface MixedNode {
+  branch: { children: MixedNode[] };
+  name: string;
+}
+const specMixedNode: UpdateSpec<MixedNode> = {
+  'branch.children.0.name': 'new child name',
+};
+const specMixedNodeTooDeep: UpdateSpec<MixedNode> = {
+  // @ts-expect-error: object and array traversal share the same depth budget.
+  'branch.children.0.branch.children.0.name': 'too deep',
 };
