@@ -13,15 +13,39 @@ export default function initUpdatingHook(db, tableName) {
     // Therefore we may do that kind of optimization here - to not add change entries if
     // there's nothing to change.
     var anythingChanged = false;
-    var newObj = Dexie.deepClone(oldObj);
+    // A stored record value may legally be null. Reading key paths or
+    // cloning null would throw, so treat it as an empty object here. The
+    // original oldObj is still reported on the change entry below.
+    var oldObjOrEmpty = oldObj == null ? {} : oldObj;
+    var newObj = Dexie.deepClone(oldObjOrEmpty);
     for (var propPath in mods) {
       var mod = mods[propPath];
-      if (typeof mod === 'undefined') {
+      if (
+        propPath === '' &&
+        mod !== undefined &&
+        (oldObj == null) !== (mod == null)
+      ) {
+        // Whole-value replacement reported by getObjectDiff() under the
+        // root key path when exactly one side is nullish (e.g. null -> {}
+        // or {x: 1} -> null). Exactly one of oldObj and mod is nullish
+        // here, which distinguishes the root entry from a literal ''
+        // property change between two non-null values. getObjectDiff
+        // places the root entry after the property entries, so applying
+        // it here replaces the cloned old object as the base without
+        // losing property mods recorded earlier in the loop (including
+        // mods contributed by earlier updating hooks and appended after
+        // the diff entries). When the replacement value is null, later
+        // setByKeyPath/delByKeyPath calls on newObj no-op safely. The new
+        // value is carried by this change's obj below, not by mods. A
+        // redundant null -> null update produces no root entry.
+        newObj = mod == null ? null : Dexie.deepClone(mod);
+        anythingChanged = true;
+      } else if (typeof mod === 'undefined') {
         Dexie.delByKeyPath(newObj, propPath);
         modsWithoutUndefined[propPath] = null; // Null is as close we could come to deleting a property when not allowing undefined.
         anythingChanged = true;
       } else {
-        var currentValue = Dexie.getByKeyPath(oldObj, propPath);
+        var currentValue = Dexie.getByKeyPath(oldObjOrEmpty, propPath);
         if (
           mod !== currentValue &&
           JSON.stringify(mod) !== JSON.stringify(currentValue)

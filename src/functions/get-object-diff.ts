@@ -2,6 +2,10 @@ import { keys, hasOwn, toStringTag } from './utils';
 
 export function getObjectDiff(a: any, b: any, rv?: any, prfx?: string) {
   // Compares objects a and b and produces a diff object.
+  const aIsNullish = a == null;
+  const bIsNullish = b == null;
+  a = aIsNullish ? {} : a;
+  b = bIsNullish ? {} : b;
   rv = rv || {};
   prfx = prfx || '';
   keys(a).forEach((prop) => {
@@ -35,5 +39,13 @@ export function getObjectDiff(a: any, b: any, rv?: any, prfx?: string) {
       rv[prfx + prop] = b[prop]; // Property added
     }
   });
+  if (!prfx && aIsNullish !== bIsNullish) {
+    // Whole-value replacement where exactly one side is nullish (e.g.
+    // null -> {} or {x: 1} -> null). Report it under the root key path
+    // ('') so updating hooks can tell it apart from a redundant
+    // null -> null update, which produces no root entry. Property-level
+    // changes may also be present when the non-null side has properties.
+    rv[''] = bIsNullish ? null : b;
+  }
   return rv;
 }

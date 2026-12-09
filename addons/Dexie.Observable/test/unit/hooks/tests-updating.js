@@ -10,6 +10,9 @@ import { UPDATE } from '../../../src/change_types';
 const db = new Dexie('TestDBTable', { addons: [] });
 db.version(1).stores({
   foo: 'id',
+  // Outbound (hidden) primary key so that arbitrary values, including
+  // null, can be stored under an explicit key.
+  outbound: ',&idx',
   _changes: '++rev',
 });
 
@@ -149,3 +152,229 @@ asyncTest(
       .finally(start);
   }
 );
+
+asyncTest('should create an UPDATE change when a stored null is replaced with {}', () => {
+  db.outbound.schema.observable = true;
+  const updatingHook = initUpdatingHook(db, db.outbound.name);
+  const KEY = 'k1';
+
+  db.outbound.hook('updating', function hook(mods, primKey, obj, trans) {
+    // Remove this hook now otherwise other tests might call it
+    db.outbound.hook('updating').unsubscribe(hook);
+
+    const ctx = { onsuccess: null, onerror: null };
+    updatingHook.call(ctx, mods, primKey, obj, trans);
+    this.onsuccess = ctx.onsuccess;
+    this.onerror = ctx.onerror;
+  });
+
+  db.outbound
+    .put(null, KEY)
+    .then(() => {
+      return db.outbound.put({}, KEY);
+    })
+    .then(() => {
+      return db.outbound.get(KEY);
+    })
+    .then((value) => {
+      deepEqual(value, {}, 'Stored value should be the new empty object');
+      return db._changes.toArray();
+    })
+    .then((changes) => {
+      strictEqual(changes.length, 1, 'We have one change');
+      strictEqual(changes[0].type, UPDATE, 'UPDATE type');
+      strictEqual(changes[0].key, KEY, 'Key should match');
+      strictEqual(changes[0].oldObj, null, 'oldObj should be null');
+      deepEqual(changes[0].obj, {}, 'obj should be the new empty object');
+      deepEqual(
+        changes[0].mods,
+        {},
+        'mods should be empty for a whole-value replacement'
+      );
+    })
+    .catch(function (err) {
+      ok(false, 'Error: ' + err);
+    })
+    .finally(start);
+});
+
+asyncTest('should not create an UPDATE change when a stored null is replaced with null', () => {
+  db.outbound.schema.observable = true;
+  const updatingHook = initUpdatingHook(db, db.outbound.name);
+  const KEY = 'k2';
+
+  db.outbound.hook('updating', function hook(mods, primKey, obj, trans) {
+    // Remove this hook now otherwise other tests might call it
+    db.outbound.hook('updating').unsubscribe(hook);
+
+    const ctx = { onsuccess: null, onerror: null };
+    updatingHook.call(ctx, mods, primKey, obj, trans);
+    this.onsuccess = ctx.onsuccess;
+    this.onerror = ctx.onerror;
+  });
+
+  db.outbound
+    .put(null, KEY)
+    .then(() => {
+      return db.outbound.put(null, KEY);
+    })
+    .then(() => {
+      return db._changes.toArray();
+    })
+    .then((changes) => {
+      strictEqual(changes.length, 0, 'We have no change');
+    })
+    .catch(function (err) {
+      ok(false, 'Error: ' + err);
+    })
+    .finally(start);
+});
+
+asyncTest('should create an UPDATE change when a stored {} is replaced with null', () => {
+  db.outbound.schema.observable = true;
+  const updatingHook = initUpdatingHook(db, db.outbound.name);
+  const KEY = 'k3';
+
+  db.outbound.hook('updating', function hook(mods, primKey, obj, trans) {
+    // Remove this hook now otherwise other tests might call it
+    db.outbound.hook('updating').unsubscribe(hook);
+
+    const ctx = { onsuccess: null, onerror: null };
+    updatingHook.call(ctx, mods, primKey, obj, trans);
+    this.onsuccess = ctx.onsuccess;
+    this.onerror = ctx.onerror;
+  });
+
+  db.outbound
+    .put({}, KEY)
+    .then(() => {
+      return db.outbound.put(null, KEY);
+    })
+    .then(() => {
+      return db._changes.toArray();
+    })
+    .then((changes) => {
+      strictEqual(changes.length, 1, 'We have one change');
+      strictEqual(changes[0].type, UPDATE, 'UPDATE type');
+      strictEqual(changes[0].key, KEY, 'Key should match');
+      deepEqual(changes[0].oldObj, {}, 'oldObj should be the empty object');
+      strictEqual(changes[0].obj, null, 'obj should be null');
+    })
+    .catch(function (err) {
+      ok(false, 'Error: ' + err);
+    })
+    .finally(start);
+});
+
+asyncTest('should record obj null when a stored object is replaced with null', () => {
+  db.outbound.schema.observable = true;
+  const updatingHook = initUpdatingHook(db, db.outbound.name);
+  const KEY = 'k4';
+
+  db.outbound.hook('updating', function hook(mods, primKey, obj, trans) {
+    // Remove this hook now otherwise other tests might call it
+    db.outbound.hook('updating').unsubscribe(hook);
+
+    const ctx = { onsuccess: null, onerror: null };
+    updatingHook.call(ctx, mods, primKey, obj, trans);
+    this.onsuccess = ctx.onsuccess;
+    this.onerror = ctx.onerror;
+  });
+
+  db.outbound
+    .put({ x: 1 }, KEY)
+    .then(() => {
+      return db.outbound.put(null, KEY);
+    })
+    .then(() => {
+      return db._changes.toArray();
+    })
+    .then((changes) => {
+      strictEqual(changes.length, 1, 'We have one change');
+      strictEqual(changes[0].type, UPDATE, 'UPDATE type');
+      strictEqual(changes[0].key, KEY, 'Key should match');
+      deepEqual(changes[0].oldObj, { x: 1 }, 'oldObj should match');
+      strictEqual(changes[0].obj, null, 'obj should be null');
+      deepEqual(changes[0].mods, { x: null }, 'mods should match');
+    })
+    .catch(function (err) {
+      ok(false, 'Error: ' + err);
+    })
+    .finally(start);
+});
+
+asyncTest('should treat a literal empty-name property as a property change', () => {
+  db.outbound.schema.observable = true;
+  const updatingHook = initUpdatingHook(db, db.outbound.name);
+  const KEY = 'k5';
+
+  db.outbound.hook('updating', function hook(mods, primKey, obj, trans) {
+    // Remove this hook now otherwise other tests might call it
+    db.outbound.hook('updating').unsubscribe(hook);
+
+    const ctx = { onsuccess: null, onerror: null };
+    updatingHook.call(ctx, mods, primKey, obj, trans);
+    this.onsuccess = ctx.onsuccess;
+    this.onerror = ctx.onerror;
+  });
+
+  db.outbound
+    .put({ '': 1, a: 1 }, KEY)
+    .then(() => {
+      return db.outbound.put({ '': 2, a: 1 }, KEY);
+    })
+    .then(() => {
+      return db._changes.toArray();
+    })
+    .then((changes) => {
+      strictEqual(changes.length, 1, 'We have one change');
+      strictEqual(changes[0].type, UPDATE, 'UPDATE type');
+      strictEqual(changes[0].key, KEY, 'Key should match');
+      deepEqual(
+        changes[0].obj,
+        { '': 2, a: 1 },
+        'obj should keep the other properties'
+      );
+      deepEqual(changes[0].mods, { '': 2 }, 'mods should record the property');
+    })
+    .catch(function (err) {
+      ok(false, 'Error: ' + err);
+    })
+    .finally(start);
+});
+
+asyncTest('should create an UPDATE change when a stored null is replaced with NaN', () => {
+  db.outbound.schema.observable = true;
+  const updatingHook = initUpdatingHook(db, db.outbound.name);
+  const KEY = 'k6';
+
+  db.outbound.hook('updating', function hook(mods, primKey, obj, trans) {
+    // Remove this hook now otherwise other tests might call it
+    db.outbound.hook('updating').unsubscribe(hook);
+
+    const ctx = { onsuccess: null, onerror: null };
+    updatingHook.call(ctx, mods, primKey, obj, trans);
+    this.onsuccess = ctx.onsuccess;
+    this.onerror = ctx.onerror;
+  });
+
+  db.outbound
+    .put(null, KEY)
+    .then(() => {
+      return db.outbound.put(NaN, KEY);
+    })
+    .then(() => {
+      return db._changes.toArray();
+    })
+    .then((changes) => {
+      strictEqual(changes.length, 1, 'We have one change');
+      strictEqual(changes[0].type, UPDATE, 'UPDATE type');
+      strictEqual(changes[0].key, KEY, 'Key should match');
+      strictEqual(changes[0].oldObj, null, 'oldObj should be null');
+      ok(Number.isNaN(changes[0].obj), 'obj should be NaN');
+    })
+    .catch(function (err) {
+      ok(false, 'Error: ' + err);
+    })
+    .finally(start);
+});

@@ -849,3 +849,20 @@ promisedTest("issue #1270 Modification object in updating hook not correct when 
         await db.table1.put({id:1, author: {buf: buffer2}});
     }));
 });
+
+promisedTest("issue #1734 put() over a null-valued record must not crash hooks middleware", async ()=>{
+    // table2 has a hidden (outbound) primary key so that an arbitrary value,
+    // including null, can be stored under an explicit key.
+    await db.table2.put(null, 'nullKey');
+    // This put() is an update of an existing record whose value is null.
+    // Before the fix, getObjectDiff() crashed on Object.keys(null).
+    await db.table2.put({foo: 'bar'}, 'nullKey');
+    const value = await db.table2.get('nullKey');
+    ok(value && value.foo === 'bar', 'Object should have been stored over the null value');
+
+    // Also verify the reverse direction: updating a record to null.
+    await db.table2.put({a: 1}, 'objKey');
+    await db.table2.put(null, 'objKey');
+    const value2 = await db.table2.get('objKey');
+    ok(value2 === null, 'Null should have been stored over the object');
+});
