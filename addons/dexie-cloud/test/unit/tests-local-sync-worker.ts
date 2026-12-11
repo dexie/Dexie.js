@@ -1,9 +1,11 @@
-import { module, ok, equal } from 'qunit';
+import { module, ok, equal, deepEqual, strictEqual } from 'qunit';
 import { Subject } from 'rxjs';
 import Dexie from 'dexie';
 import { promisedTest } from '../promisedTest';
 import { LocalSyncWorker } from '../../src/sync/LocalSyncWorker';
 import { sync } from '../../src/sync/sync';
+import { createBlobResolveMiddleware } from '../../src/middlewares/blobResolveMiddleware';
+import { TSON } from '../../src/TSON';
 
 module('local-sync-worker');
 
@@ -274,4 +276,55 @@ promisedTest('issue #2350: close during error write aborts stale status', async 
   await attempt;
   ok(aborted, 'cancelled error write aborts its transaction');
   ok(!emitted, 'old worker cannot publish error after reopen');
+});
+
+promisedTest('issue #2371: initial sync preserves missing blob references', async () => {
+  const db = new Dexie('issue2371-syncification');
+  const options = { databaseUrl: 'https://dexie-test.invalid' };
+  const schema = { images: { markedForSync: true } };
+  const user = { userId: 'signed-in-user', isLoggedIn: true };
+  const cancelToken = { cancelled: false };
+  const requestCaptured = new Error('sync request captured');
+  const originalFetch = window.fetch;
+  let downloadAttempts = 0;
+  let outgoing: any;
+  const cloudDb = Object.assign(db, {
+    dx: db,
+    cloud: { options, schema },
+    getCurrentUser: async () => user,
+    getPersistedSyncState: async () => undefined,
+    syncStateChangedEvent: new Subject(),
+    blobDownloadTracker: {
+      async download() {
+        downloadAttempts++;
+        throw new Error('404: blob missing');
+      },
+    },
+  }) as any;
+  db.use(createBlobResolveMiddleware(cloudDb));
+  db.version(1).stores({ images: 'id', $images_mutations: '++rev', $baseRevs: 'tableName', $syncState: '' });
+  const refs = ['2:gone-a', '2:gone-b'].map(ref => ({ _bt: 'Blob', ref, size: 5, ct: 'image/webp' }));
+  try {
+    await db.open();
+    await db.table('images').bulkAdd(refs.map((blob, index) => ({ id: 'image-' + index, blob, _hasBlobRefs: 1 })));
+    window.fetch = async (input, init) => {
+      strictEqual(String(input), options.databaseUrl + '/sync', 'sync uses the captured endpoint');
+      outgoing = TSON.parse(init!.body as string);
+      cancelToken.cancelled = true;
+      throw requestCaptured;
+    };
+    try {
+      await sync(cloudDb, options, schema as any, { cancelToken });
+    } catch (error) {
+      strictEqual(error, requestCaptured, 'sync reached the first upload');
+    }
+    equal(downloadAttempts, 0, 'syncification does not resolve blobs');
+    const rows = outgoing?.changes.find((change: any) => change.table === 'images')?.muts[0].values;
+    deepEqual(rows?.map((row: any) => row.blob), refs, 'upload retains stored references');
+    deepEqual(rows?.map((row: any) => [row.owner, row.realmId]), refs.map(() => [user.userId, user.userId]), 'metadata is syncified');
+  } finally {
+    window.fetch = originalFetch;
+    db.close();
+    await db.delete();
+  }
 });
