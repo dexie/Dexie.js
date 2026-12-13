@@ -60,6 +60,7 @@ import { UserLogin } from './db/entities/UserLogin';
 import { InvalidLicenseError } from './InvalidLicenseError';
 import { logout, _logout } from './authentication/logout';
 import { loadAccessToken } from './authentication/authenticate';
+import { waitUntil } from './authentication/waitUntil';
 import { isEagerSyncDisabled } from './isEagerSyncDisabled';
 import { documentBecomesVisible } from './userIsActive';
 import { createYHandler } from './yjs/createYHandler';
@@ -269,11 +270,38 @@ export function dexieCloud(dexie: Dexie) {
       { wait, purpose }: DexieCloudSyncOptions = { wait: true, purpose: 'push' }
     ) {
       if (wait === undefined) wait = true;
+      if (purpose === undefined) purpose = 'push';
       const db = DexieCloudDB(dexie);
-      const licenseStatus = db.cloud.currentUser.value.license?.status || 'ok';
+      const currentUser = db.cloud.currentUser.value.isLoading
+        ? await db.getCurrentUser()
+        : db.cloud.currentUser.value;
+      const licenseStatus = currentUser.license?.status || 'ok';
       if (licenseStatus !== 'ok') {
         // Refresh access token to check for updated license
-        await loadAccessToken(db);
+        const refreshedUser = await loadAccessToken(db);
+        if (refreshedUser) {
+          if (wait && !db.cloud.isServiceWorkerDB) {
+            await waitUntil(
+              db.cloud.currentUser,
+              (user) =>
+                !user.isLoggedIn ||
+                (user.accessToken === refreshedUser.accessToken &&
+                  (user.license?.status || 'ok') ===
+                    (refreshedUser.license?.status || 'ok') &&
+                  user.license?.type === refreshedUser.license?.type &&
+                  user.license?.evalDaysLeft ===
+                    refreshedUser.license?.evalDaysLeft &&
+                  user.license?.validUntil?.getTime() ===
+                    refreshedUser.license?.validUntil?.getTime() &&
+                  JSON.stringify(user.data) ===
+                    JSON.stringify(refreshedUser.data))
+            );
+          }
+          if ((refreshedUser.license?.status || 'ok') === 'ok') {
+            // License recovered - pull changes that were missed while inactive
+            purpose = 'pull';
+          }
+        }
       }
       if (purpose === 'pull') {
         const syncState = db.cloud.persistedSyncState.value;
@@ -284,7 +312,8 @@ export function dexieCloud(dexie: Dexie) {
               filter(
                 (newSyncState) =>
                   newSyncState?.timestamp != null &&
-                  (!syncState || newSyncState.timestamp > syncState.timestamp!)
+                  (!syncState?.timestamp ||
+                    newSyncState.timestamp > syncState.timestamp)
               )
             )
           );

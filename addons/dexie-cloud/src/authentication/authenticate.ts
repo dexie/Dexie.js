@@ -146,7 +146,7 @@ export async function refreshAccessToken(
   if (response.userValidUntil != null) {
     login.license.validUntil = new Date(response.userValidUntil);
   }
-  if (response.data) {
+  if (response.data !== undefined) {
     login.data = response.data;
   }
   return login;
