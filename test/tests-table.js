@@ -462,6 +462,64 @@ promisedTest("bulkUpdate", async ()=>{
     deepEqual(allItems, expected, "2 items updated as expected. nonexisting item not updated.");
 });
 
+promisedTest("bulkUpdate applies repeated keys in order [issue #1818]", async ()=>{
+    await db.items.add({id: 1, content: "old"});
+    const meta = {version: 1};
+    const count = await db.items.bulkUpdate([
+        {key: 1, changes: {content: "first", meta: meta}},
+        {key: 2, changes: {done: true}},
+        {key: 1, changes: {content: "latest", "meta.version": 2}},
+        {key: 1, changes: {done: true}}
+    ]);
+    equal(count, 3, "Count all updates to existing entries");
+    deepEqual(await db.items.toArray(), [
+        {id: 1, content: "latest", meta: {version: 2}, done: true}
+    ], "Later updates preserve earlier changes to other fields");
+    equal(meta.version, 1, "Updating a nested path leaves the input untouched");
+});
+
+promisedTest("bulkUpdate compares repeated outbound keys by value", async ()=>{
+    await db.outbound.bulkAdd([{}, {}], [[1, 2], ["1", 2]]);
+    await db.outbound.bulkUpdate([
+        {key: [1, 2], changes: {first: true}},
+        {key: ["1", 2], changes: {other: true}},
+        {key: [1, 2], changes: {last: true}}
+    ]);
+    deepEqual(await db.outbound.get([1, 2]), {first: true, last: true});
+    deepEqual(await db.outbound.get(["1", 2]), {other: true});
+});
+
+promisedTest("bulkUpdate skips failed changes to repeated keys", async ()=>{
+    const key = idOfFirstUser;
+    try {
+        await db.users.bulkUpdate([
+            {key: key, changes: {first: "Dave"}},
+            {key: "nonexisting", changes: {first: "Ignored"}},
+            {key: key, changes: {username: "kceder"}},
+            {key: idOfLastUser, changes: {username: "dfahlander"}},
+            {key: key, changes: {last: "Smith"}}
+        ]);
+        ok(false, "Expected a unique index failure");
+    } catch (error) {
+        deepEqual(Object.keys(error.failuresByPos), ["2", "3"], "Only the conflicting updates failed");
+    }
+    deepEqualPartial(await db.users.get(key), {first: "Dave", username: "dfahlander", last: "Smith"});
+});
+
+promisedTest("bulkUpdate validates repeated keys before writing", async ()=>{
+    await db.items.add({id: 1});
+    try {
+        await db.items.bulkUpdate([
+            {key: 1, changes: {first: true}},
+            {key: 1, changes: {id: 2}}
+        ]);
+        ok(false, "Expected changing the primary key to fail");
+    } catch (error) {
+        equal(error.name, "ConstraintError");
+    }
+    deepEqual(await db.items.toArray(), [{id: 1}], "No changes made");
+});
+
 promisedTest("bulkUpdate without actual changes (check it doesn't bail out)", async ()=>{
   const dbCoreMutateCalls = [];
   db.use({

@@ -19,6 +19,7 @@ import {
   keys,
   getByKeyPath,
   setByKeyPath,
+  deepClone,
   extend,
   getProto,
 } from '../../functions/utils';
@@ -33,6 +34,7 @@ import { workaroundForUndefinedPrimKey } from '../../functions/workaround-undefi
 import { Entity } from '../entity/Entity';
 import { UpdateSpec } from '../../public';
 import { cmp } from '../../functions/cmp';
+import { stringifyKey } from '../../functions/stringify-key';
 import { builtInDeletionTrigger } from './table-helpers';
 import { applyUpdateSpec } from '../../functions/apply-update-spec';
 
@@ -693,16 +695,42 @@ export class Table implements ITable<any, IndexableType> {
   ): PromiseExtended<number> {
     const keys = keysAndChanges.map((entry) => entry.key);
     const changeSpecs = keysAndChanges.map((entry) => entry.changes);
-    const offsetMap: number[] = [];
     return this._trans('readwrite', (trans) => {
       const coreTable = this.core;
-      return coreTable.getMany({ trans, keys, cache: 'clone' }).then((objs) => {
-        const { outbound, extractKey } = coreTable.schema.primaryKey;
+      const { outbound, extractKey } = coreTable.schema.primaryKey;
+      const batchEnds: number[] = [];
+      const failures: { [pos: number]: Error } = {};
+      let numEntries = 0;
+      let numFailures = 0;
+
+      const read = (batchKeys: any[]) =>
+        coreTable.getMany({ trans: trans, keys: batchKeys, cache: 'clone' });
+      const updateBatch = (objs: any[], batch: number) => {
+        const start = batch ? batchEnds[batch - 1] : 0;
+        // On the initial read, split the input just before each repeated key.
+        const seen = batch === 0 ? new Set<string>() : null;
+        const offsetMap: number[] = [];
         const resultKeys: any[] = [];
         const resultObjs: any[] = [];
-        keysAndChanges.forEach(({ key, changes }, idx) => {
-          const obj = objs[idx];
+        objs.forEach((obj, i) => {
           if (obj) {
+            const idx = start + i;
+            const key = keys[idx];
+            if (seen) {
+              const id = stringifyKey(key);
+              if (seen.has(id)) {
+                batchEnds.push(idx);
+                seen.clear();
+              }
+              seen.add(id);
+            }
+            // Validate all primary keys before submitting the first write.
+            // Don't modify nested values in later batches during validation.
+            const validateOnly = batch === 0 && batchEnds.length > 0;
+            if (validateOnly && outbound) return;
+            const changes = validateOnly
+              ? deepClone(changeSpecs[idx])
+              : changeSpecs[idx];
             for (const keyPath of Object.keys(changes)) {
               setByKeyPath(obj, keyPath, changes[keyPath]);
             }
@@ -717,41 +745,47 @@ export class Table implements ITable<any, IndexableType> {
                 `Cannot update primary key in bulkUpdate()`
               );
             }
+            if (validateOnly) return;
             offsetMap.push(idx);
             resultKeys.push(key);
             resultObjs.push(obj);
           }
         });
-        const numEntries = resultKeys.length;
+        numEntries += resultKeys.length;
+        const end = batchEnds[batch];
         return coreTable
           .mutate({
-            trans,
+            trans: trans,
             type: 'put',
             keys: resultKeys,
             values: resultObjs,
             updates: {
-              keys,
-              changeSpecs,
+              keys: batchEnds.length ? keys.slice(start, end) : keys,
+              changeSpecs: batchEnds.length
+                ? changeSpecs.slice(start, end)
+                : changeSpecs,
             },
           })
-          .then(({ numFailures, failures }) => {
-            if (numFailures === 0) return numEntries;
-            // Failure. bulkPut() may have a subset of keys
-            // so we must translate returned 'failutes' into the offsets of given argument:
-            for (const offset of Object.keys(failures)) {
-              const mappedOffset = offsetMap[Number(offset)];
-              if (mappedOffset != null) {
-                const failure = failures[offset];
-                delete failures[offset];
-                failures[mappedOffset] = failure;
-              }
+          .then((res) => {
+            numFailures += res.numFailures;
+            for (const offset of Object.keys(res.failures)) {
+              failures[offsetMap[offset]] = res.failures[offset];
             }
+            if (end != null) {
+              // Re-read after the preceding writes so that hooks and partial
+              // failures are reflected in the next update of the same key.
+              return read(keys.slice(end, batchEnds[batch + 1])).then((next) =>
+                updateBatch(next, batch + 1)
+              );
+            }
+            if (!numFailures) return numEntries;
             throw new BulkError(
               `${this.name}.bulkUpdate(): ${numFailures} of ${numEntries} operations failed`,
               failures
             );
           });
-      });
+      };
+      return read(keys).then((objs) => updateBatch(objs, 0));
     });
   }
 
