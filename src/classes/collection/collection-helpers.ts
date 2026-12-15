@@ -1,6 +1,6 @@
 import { combine } from '../../functions/combine';
 import { exceptions } from '../../errors';
-import { hasOwn } from '../../functions/utils';
+import { stringifyKey } from '../../functions/stringify-key';
 import { wrap } from '../../helpers/promise';
 import { Collection } from './';
 import {
@@ -79,6 +79,24 @@ export function openCursor(
   });
 }
 
+// Tag the leaves and serialize compound keys once so nested arrays don't
+// repeatedly escape the strings produced for their children.
+type KeyParts = string | KeyParts[];
+function keyParts(key: IDBValidKey): KeyParts {
+  return Array.isArray(key) ? key.map(keyParts) : stringifyKey(key);
+}
+
+export function createDistinctFilter() {
+  const seen = new Set<string>();
+  return (cursor: DBCoreCursor) => {
+    const parts = keyParts(cursor.primaryKey);
+    const key = typeof parts === 'string' ? parts : JSON.stringify(parts);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  };
+}
+
 export function iter(
   ctx: CollectionContext,
   fn: (item, cursor: DBCoreCursor, advance: Function) => void,
@@ -96,7 +114,7 @@ export function iter(
       !ctx.keysOnly && ctx.valueMapper
     );
   } else {
-    const set = {};
+    const distinct = createDistinctFilter();
 
     const union = (item: any, cursor: DBCoreCursor, advance) => {
       if (
@@ -108,14 +126,7 @@ export function iter(
           (err) => cursor.fail(err)
         )
       ) {
-        var primaryKey = cursor.primaryKey;
-        var key = '' + primaryKey;
-        if (key === '[object ArrayBuffer]')
-          key = '' + new Uint8Array(primaryKey);
-        if (!hasOwn(set, key)) {
-          set[key] = true;
-          fn(item, cursor, advance);
-        }
+        if (distinct(cursor)) fn(item, cursor, advance);
       }
     };
 
