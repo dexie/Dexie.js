@@ -252,6 +252,30 @@ if (!supports("multiEntry")) {
     });
 }
 
+promisedTest("or() and distinct() preserve mixed primary keys", async () => {
+    const ids = [3, "3", "__proto__", new Date(1), new Date(2)];
+    if (supports("compound")) ids.push([3], ["3"], [[3]], ["a,b", "c"], ["a", "b,c"]);
+    if (supports("binarykeys")) ids.push(new Uint8Array([3]), new Uint8Array([4]));
+
+    const mixed = new Dexie("TestDBMixedPrimaryKeys");
+    mixed.version(1).stores({ items: "id,left,right,*tags" });
+    try {
+        const items = ids.map((id, i) => ({ id, i, left: 1, right: 1, tags: ["a", "b"] }));
+        await mixed.items.bulkAdd(items);
+        const indices = rows => rows.map(row => row.i).sort((a, b) => a - b);
+
+        const union = await mixed.items.where("left").equals(1).or("right").equals(1).toArray();
+        deepEqual(indices(union), indices(items), "Each item matching both branches appears once");
+
+        if (supports("multiEntry")) {
+            const distinct = await mixed.items.orderBy("tags").distinct().toArray();
+            deepEqual(indices(distinct), indices(items), "Each item matching both index entries appears once");
+        }
+    } finally {
+        await mixed.delete();
+    }
+});
+
 asyncTest("modify", function () {
     db.transaction("rw", db.users, function () {
         var currentTime = new Date();

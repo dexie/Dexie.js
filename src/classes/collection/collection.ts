@@ -13,12 +13,12 @@ import {
   addReplayFilter,
   addFilter,
   addMatchFilter,
+  createDistinctFilter,
 } from './collection-helpers';
 import { rejection } from '../../helpers/promise';
 import { combine } from '../../functions/combine';
 import {
   extend,
-  hasOwn,
   deepClone,
   keys,
   setByKeyPath,
@@ -516,13 +516,7 @@ export class Collection implements ICollection {
     var ctx = this._ctx,
       idx = ctx.index && ctx.table.schema.idxByName[ctx.index];
     if (!idx || !idx.multi) return this; // distinct() only makes differencies on multiEntry indexes.
-    var set = {};
-    addFilter(this._ctx, function (cursor: DBCoreCursor) {
-      var strKey = cursor.primaryKey.toString(); // Converts any Date to String, String to String, Number to String and Array to comma-separated string
-      var found = hasOwn(set, strKey);
-      set[strKey] = true;
-      return !found;
-    });
+    addFilter(this._ctx, createDistinctFilter());
     return this;
   }
 
