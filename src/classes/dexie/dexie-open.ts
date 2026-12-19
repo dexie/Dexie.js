@@ -74,7 +74,13 @@ export function dexieOpen(db: Dexie) {
       req.onblocked = wrap(db._fireOnBlocked);
       req.onupgradeneeded = wrap((e) => {
         upgradeTransaction = req.transaction;
-        if (state.autoSchema && !db._options.allowEmptyDB) {
+        if (state.openCanceller !== openCanceller) {
+          // db.close() was called while this request was pending. open() has already
+          // rejected, so don't upgrade and don't let the connection leak into db.idbdb.
+          req.onerror = preventDefault;
+          upgradeTransaction.abort();
+          req.result.close();
+        } else if (state.autoSchema && !db._options.allowEmptyDB) {
           // Unless an addon has specified db._allowEmptyDB, lets make the call fail.
           // Caller did not specify a version or schema. Doing that is only acceptable for opening alread existing databases.
           // If onupgradeneeded is called it means database did not exist. Reject the open() promise and make sure that we
@@ -104,6 +110,13 @@ export function dexieOpen(db: Dexie) {
       req.onsuccess = wrap(() => {
         // Core opening procedure complete. Now let's just record some stuff.
         upgradeTransaction = null;
+        if (state.openCanceller !== openCanceller) {
+          // db.close() was called while this request was pending. open() has already
+          // rejected. Close the connection instead of setting db.idbdb, which would
+          // make db.isOpen() return true and a later db.open() never settle.
+          req.result.close();
+          return;
+        }
         const idbdb = (db.idbdb = req.result);
 
         const objectStoreNames = slice(idbdb.objectStoreNames);
