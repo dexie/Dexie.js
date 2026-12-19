@@ -622,3 +622,45 @@ promisedTest("Should open the indexedDB option when a Safari-like browser has no
         }
     });
 });
+
+promisedTest("db.close() while the native open request is pending should not leave the db open", async () => {
+    // Keep a connection open that ignores versionchange, so that the upgrade
+    // requested by db.open() below stays blocked with its native request pending.
+    const { indexedDB } = Dexie.dependencies;
+    const blocker = await new Promise((resolve, reject) => {
+        const req = indexedDB.open("TestDB", 1);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+    });
+    const db = new Dexie("TestDB");
+    db.version(1).stores({foo: "id"});
+    db.on("blocked", () => {
+        db.close(); // Close while the native open request is pending...
+        blocker.close(); // ...and then let that request go ahead.
+    });
+    try {
+        await db.open();
+        ok(false, "db.open() should not succeed when db.close() is called during the open sequence");
+    } catch (e) {
+        ok(e instanceof Dexie.DatabaseClosedError, "db.open() should reject with DatabaseClosedError: " + e);
+    }
+    // Wait for the pending request to complete. Requests to the same database are handled in order.
+    await new Promise(resolve => {
+        const req = indexedDB.open("TestDB");
+        req.onsuccess = () => { req.result.close(); resolve(); };
+        req.onerror = () => resolve();
+    });
+    ok(!db.isOpen(), "db.isOpen() should be false after db.close()");
+    try {
+        await db.foo.toArray();
+        ok(false, "Should not be able to query a closed db");
+    } catch (e) {
+        ok(e instanceof Dexie.DatabaseClosedError, "Querying should fail with DatabaseClosedError: " + e);
+    }
+    const result = await Promise.race([
+        db.open().then(() => "opened"),
+        new Promise(resolve => setTimeout(() => resolve("timeout"), 3000))
+    ]);
+    equal(result, "opened", "db.open() should be able to open the db again");
+    db.close();
+});
