@@ -38,6 +38,16 @@ export function pick<T, Prop extends keyof T>(
 
 let _id_counter = 0;
 
+function isWebKit(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    /AppleWebKit\//.test(navigator.userAgent) &&
+    !/(Chrome\/|Chromium\/|Edg\/|Edge\/|OPR\/|Android)/.test(
+      navigator.userAgent
+    )
+  );
+}
+
 export function getKeyPathAlias(keyPath: null | string | string[]) {
   return keyPath == null
     ? ':id'
@@ -246,106 +256,135 @@ export function createDBCore(
         const store = (trans as IDBTransaction).objectStore(tableName);
         // source
         const source = index.isPrimaryKey ? store : store.index(index.name);
+        // Primary keys and unique indexes already guarantee uniqueness, so 'next'/'prev'
+        // produces the exact same keys without triggering Safari's unique-cursor bug (#1052).
+        const useUnique = Boolean(
+          unique && !index.isPrimaryKey && !index.unique
+        );
         // direction
         const direction = reverse
-          ? unique
+          ? useUnique
             ? 'prevunique'
             : 'prev'
-          : unique
+          : useUnique
             ? 'nextunique'
             : 'next';
-        // request
-        const req =
-          values || !('openKeyCursor' in source)
-            ? source.openCursor(makeIDBKeyRange(range), direction)
-            : source.openKeyCursor(makeIDBKeyRange(range), direction);
+        const idbKeyRange = makeIDBKeyRange(range);
 
-        // iteration
-        req.onerror = eventRejectHandler(reject);
-        req.onsuccess = wrap((ev) => {
-          const cursor = req.result as unknown as DBCoreCursor;
-          if (!cursor) {
-            resolve(null);
-            return;
-          }
-          (cursor as any).___id = ++_id_counter;
-          (cursor as any).done = false;
-          const _cursorContinue = cursor.continue.bind(cursor);
-          let _cursorContinuePrimaryKey = cursor.continuePrimaryKey;
-          if (_cursorContinuePrimaryKey)
-            _cursorContinuePrimaryKey = _cursorContinuePrimaryKey.bind(cursor);
-          const _cursorAdvance = cursor.advance.bind(cursor);
-          const doThrowCursorIsNotStarted = () => {
-            throw new Error('Cursor not started');
-          };
-          const doThrowCursorIsStopped = () => {
-            throw new Error('Cursor not stopped');
-          };
-          (cursor as any).trans = trans;
-          cursor.stop =
-            cursor.continue =
-            cursor.continuePrimaryKey =
-            cursor.advance =
-              doThrowCursorIsNotStarted;
-          cursor.fail = wrap(reject);
-          cursor.next = function (this: DBCoreCursor) {
-            // next() must work with "this" pointer in order to function correctly for ProxyCursors (derived objects)
-            // without having to re-define next() on each child.
-            let gotOne = 1;
-            return this.start(() =>
-              gotOne-- ? this.continue() : this.stop()
-            ).then(() => this);
-          };
-          cursor.start = (callback) => {
-            //console.log("Starting cursor", (cursor as any).___id);
-            const iterationPromise = new Promise<void>(
-              (resolveIteration, rejectIteration) => {
-                resolveIteration = wrap(resolveIteration);
-                req.onerror = eventRejectHandler(rejectIteration);
-                cursor.fail = rejectIteration;
-                cursor.stop = (value) => {
-                  //console.log("Cursor stop", cursor);
-                  cursor.stop =
-                    cursor.continue =
-                    cursor.continuePrimaryKey =
-                    cursor.advance =
-                      doThrowCursorIsStopped;
-                  resolveIteration(value);
-                };
-              }
-            );
-            // Now change req.onsuccess to a callback that doesn't call initCursor but just observer.next()
-            const guardedCallback = () => {
-              if (req.result) {
-                //console.log("Next result", cursor);
-                try {
-                  callback();
-                } catch (err) {
-                  cursor.fail(err);
-                }
-              } else {
-                (cursor as any).done = true;
-                cursor.start = () => {
-                  throw new Error('Cursor behind last entry');
-                };
-                cursor.stop();
-              }
+        const open = () => {
+          // request
+          const req =
+            values || !('openKeyCursor' in source)
+              ? source.openCursor(idbKeyRange, direction)
+              : source.openKeyCursor(idbKeyRange, direction);
+
+          // iteration
+          req.onerror = eventRejectHandler(reject);
+          req.onsuccess = wrap((ev) => {
+            const cursor = req.result as unknown as DBCoreCursor;
+            if (!cursor) {
+              resolve(null);
+              return;
+            }
+            (cursor as any).___id = ++_id_counter;
+            (cursor as any).done = false;
+            const _cursorContinue = cursor.continue.bind(cursor);
+            let _cursorContinuePrimaryKey = cursor.continuePrimaryKey;
+            if (_cursorContinuePrimaryKey)
+              _cursorContinuePrimaryKey =
+                _cursorContinuePrimaryKey.bind(cursor);
+            const _cursorAdvance = cursor.advance.bind(cursor);
+            const doThrowCursorIsNotStarted = () => {
+              throw new Error('Cursor not started');
             };
-            req.onsuccess = wrap((ev) => {
-              //cursor.continue = _cursorContinue;
-              //cursor.continuePrimaryKey = _cursorContinuePrimaryKey;
-              //cursor.advance = _cursorAdvance;
-              req.onsuccess = guardedCallback;
+            const doThrowCursorIsStopped = () => {
+              throw new Error('Cursor not stopped');
+            };
+            (cursor as any).trans = trans;
+            cursor.stop =
+              cursor.continue =
+              cursor.continuePrimaryKey =
+              cursor.advance =
+                doThrowCursorIsNotStarted;
+            cursor.fail = wrap(reject);
+            cursor.next = function (this: DBCoreCursor) {
+              // next() must work with "this" pointer in order to function correctly for ProxyCursors (derived objects)
+              // without having to re-define next() on each child.
+              let gotOne = 1;
+              return this.start(() =>
+                gotOne-- ? this.continue() : this.stop()
+              ).then(() => this);
+            };
+            cursor.start = (callback) => {
+              //console.log("Starting cursor", (cursor as any).___id);
+              const iterationPromise = new Promise<void>(
+                (resolveIteration, rejectIteration) => {
+                  resolveIteration = wrap(resolveIteration);
+                  req.onerror = eventRejectHandler(rejectIteration);
+                  cursor.fail = rejectIteration;
+                  cursor.stop = (value) => {
+                    //console.log("Cursor stop", cursor);
+                    cursor.stop =
+                      cursor.continue =
+                      cursor.continuePrimaryKey =
+                      cursor.advance =
+                        doThrowCursorIsStopped;
+                    resolveIteration(value);
+                  };
+                }
+              );
+              // Now change req.onsuccess to a callback that doesn't call initCursor but just observer.next()
+              const guardedCallback = () => {
+                if (req.result) {
+                  //console.log("Next result", cursor);
+                  try {
+                    callback();
+                  } catch (err) {
+                    cursor.fail(err);
+                  }
+                } else {
+                  (cursor as any).done = true;
+                  cursor.start = () => {
+                    throw new Error('Cursor behind last entry');
+                  };
+                  cursor.stop();
+                }
+              };
+              req.onsuccess = wrap((ev) => {
+                //cursor.continue = _cursorContinue;
+                //cursor.continuePrimaryKey = _cursorContinuePrimaryKey;
+                //cursor.advance = _cursorAdvance;
+                req.onsuccess = guardedCallback;
+                guardedCallback();
+              });
+              cursor.continue = _cursorContinue;
+              cursor.continuePrimaryKey = _cursorContinuePrimaryKey;
+              cursor.advance = _cursorAdvance;
               guardedCallback();
-            });
-            cursor.continue = _cursorContinue;
-            cursor.continuePrimaryKey = _cursorContinuePrimaryKey;
-            cursor.advance = _cursorAdvance;
-            guardedCallback();
-            return iterationPromise;
-          };
-          resolve(cursor);
-        }, reject);
+              return iterationPromise;
+            };
+            resolve(cursor);
+          }, reject);
+        };
+
+        if (useUnique && isWebKit()) {
+          // Workaround for Safari/WebKit bug (#1052, #1030): opening a unique cursor
+          // ('nextunique'/'prevunique') on an empty index/store throws
+          // "UnknownError: Unable to open cursor".
+          const countReq = idbKeyRange
+            ? source.count(idbKeyRange)
+            : source.count();
+          countReq.onerror = eventRejectHandler(reject);
+          countReq.onsuccess = wrap(() => {
+            if (countReq.result === 0) {
+              resolve(null);
+              return;
+            }
+            open();
+          }, reject);
+        } else {
+          open();
+        }
       });
     }
 
@@ -355,13 +394,17 @@ export function createDBCore(
           resolve = wrap(resolve);
           const { trans, values, limit, query } = request;
           // Normalize direction once - undefined means 'next'
-          const direction = request.direction ?? 'next';
+          let direction = request.direction ?? 'next';
           const nonInfinitLimit = limit === Infinity ? undefined : limit;
           const { index, range } = query;
           const store = (trans as IDBTransaction).objectStore(tableName);
           const source = index.isPrimaryKey ? store : store.index(index.name);
           const idbKeyRange = makeIDBKeyRange(range);
           if (limit === 0) return resolve({ result: [] });
+          if (index.isPrimaryKey || index.unique) {
+            if (direction === 'nextunique') direction = 'next';
+            else if (direction === 'prevunique') direction = 'prev';
+          }
 
           // Use getAll/getAllKeys with direction option (IDB 3.0)
           // This is 2-5x faster than cursor iteration for reverse queries
@@ -385,20 +428,37 @@ export function createDBCore(
             req.onerror = eventRejectHandler(reject);
           } else {
             // Fallback: use cursor for non-default direction when IDB 3.0 features not available
-            let count = 0;
-            const req =
-              values || !('openKeyCursor' in source)
-                ? source.openCursor(idbKeyRange, direction)
-                : source.openKeyCursor(idbKeyRange, direction);
-            const result = [];
-            req.onsuccess = () => {
-              const cursor = req.result as IDBCursorWithValue;
-              if (!cursor) return resolve({ result });
-              result.push(values ? cursor.value : cursor.primaryKey);
-              if (++count === limit) return resolve({ result });
-              cursor.continue();
+            const openQueryCursor = () => {
+              let count = 0;
+              const req =
+                values || !('openKeyCursor' in source)
+                  ? source.openCursor(idbKeyRange, direction)
+                  : source.openKeyCursor(idbKeyRange, direction);
+              const result = [];
+              req.onsuccess = () => {
+                const cursor = req.result as IDBCursorWithValue;
+                if (!cursor) return resolve({ result });
+                result.push(values ? cursor.value : cursor.primaryKey);
+                if (++count === limit) return resolve({ result });
+                cursor.continue();
+              };
+              req.onerror = eventRejectHandler(reject);
             };
-            req.onerror = eventRejectHandler(reject);
+            if (
+              (direction === 'nextunique' || direction === 'prevunique') &&
+              isWebKit()
+            ) {
+              const countReq = idbKeyRange
+                ? source.count(idbKeyRange)
+                : source.count();
+              countReq.onerror = eventRejectHandler(reject);
+              countReq.onsuccess = wrap(() => {
+                if (countReq.result === 0) return resolve({ result: [] });
+                openQueryCursor();
+              }, reject);
+            } else {
+              openQueryCursor();
+            }
           }
         });
       };

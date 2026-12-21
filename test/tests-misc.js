@@ -588,3 +588,108 @@ promisedTest("Issue #2087 - bulkUpdate before database is open", async () => {
         await Dexie.delete(dbName);
     }
 });
+
+promisedTest("Issue #1052 - uniqueKeys() on empty DB works on primary key and secondary index", async () => {
+    const dbName = "TestIssue1052";
+    await Dexie.delete(dbName);
+    const testdb = new Dexie(dbName);
+    testdb.version(1).stores({
+        consumption: "a, b"
+    });
+    try {
+        deepEqual(await testdb.consumption.orderBy("a").uniqueKeys(), [], "uniqueKeys() on empty primary key returns []");
+        deepEqual(await testdb.consumption.orderBy("a").reverse().uniqueKeys(), [], "reverse uniqueKeys() on empty primary key returns []");
+        deepEqual(await testdb.consumption.orderBy("b").uniqueKeys(), [], "uniqueKeys() on empty secondary index returns []");
+        deepEqual(await testdb.consumption.orderBy("b").reverse().uniqueKeys(), [], "reverse uniqueKeys() on empty secondary index returns []");
+
+        await testdb.consumption.bulkAdd([
+            { a: 1, b: "x" },
+            { a: 2, b: "x" },
+            { a: 3, b: "y" }
+        ]);
+        deepEqual(await testdb.consumption.orderBy("a").uniqueKeys(), [1, 2, 3], "uniqueKeys() returns primary keys after insert");
+        deepEqual(await testdb.consumption.orderBy("b").uniqueKeys(), ["x", "y"], "uniqueKeys() deduplicates secondary index keys");
+        deepEqual(await testdb.consumption.orderBy("b").reverse().uniqueKeys(), ["y", "x"], "reverse uniqueKeys() deduplicates secondary index keys");
+    } finally {
+        testdb.close();
+        await Dexie.delete(dbName);
+    }
+});
+
+promisedTest("Issue #1052 - Safari/WebKit workaround skips unique cursor on empty index and primary key", async () => {
+    const dbName = "TestIssue1052Safari";
+    await Dexie.delete(dbName);
+    const testdb = new Dexie(dbName);
+    testdb.version(1).stores({
+        consumption: "a, b, &c"
+    });
+
+    const uaDescriptor = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+    const origStoreOpenKeyCursor = IDBObjectStore.prototype.openKeyCursor;
+    const origStoreOpenCursor = IDBObjectStore.prototype.openCursor;
+    const origIndexOpenKeyCursor = IDBIndex.prototype.openKeyCursor;
+    const origIndexOpenCursor = IDBIndex.prototype.openCursor;
+
+    let failOnUniqueCursor = true;
+    const seenDirections = [];
+
+    function guard(orig) {
+        if (!orig) return orig;
+        return function (range, direction) {
+            seenDirections.push(direction);
+            if (failOnUniqueCursor && (direction === "nextunique" || direction === "prevunique")) {
+                throw new DOMException("Unable to open cursor", "UnknownError");
+            }
+            return orig.apply(this, arguments);
+        };
+    }
+
+    Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0.1 Safari/605.1.15",
+        configurable: true
+    });
+    if (origStoreOpenKeyCursor) IDBObjectStore.prototype.openKeyCursor = guard(origStoreOpenKeyCursor);
+    IDBObjectStore.prototype.openCursor = guard(origStoreOpenCursor);
+    if (origIndexOpenKeyCursor) IDBIndex.prototype.openKeyCursor = guard(origIndexOpenKeyCursor);
+    IDBIndex.prototype.openCursor = guard(origIndexOpenCursor);
+
+    try {
+        // Primary key, unique index, and non-unique index on an empty table must not open a unique cursor.
+        deepEqual(await testdb.consumption.orderBy("a").uniqueKeys(), [], "primary key uniqueKeys() returns [] without unique cursor");
+        deepEqual(await testdb.consumption.orderBy("c").uniqueKeys(), [], "unique index uniqueKeys() returns [] without unique cursor");
+        deepEqual(await testdb.consumption.orderBy("b").uniqueKeys(), [], "empty non-unique index uniqueKeys() returns [] without opening unique cursor");
+        deepEqual(await testdb.consumption.orderBy("b").reverse().uniqueKeys(), [], "empty non-unique index reverse uniqueKeys() returns [] without opening unique cursor");
+        // iOS WKWebView user agent (contains AppleWebKit/ without Safari/) must also avoid unique cursors on empty indexes.
+        Object.defineProperty(navigator, "userAgent", {
+            value: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+            configurable: true
+        });
+        deepEqual(await testdb.consumption.orderBy("b").uniqueKeys(), [], "WKWebView empty non-unique index uniqueKeys() returns [] without opening unique cursor");
+        ok(
+            !seenDirections.includes("nextunique") && !seenDirections.includes("prevunique"),
+            "no unique cursor was opened on empty store/index in WebKit"
+        );
+
+        // Once data exists, non-unique secondary index uses unique cursor and deduplicates keys.
+        failOnUniqueCursor = false;
+        await testdb.consumption.bulkAdd([
+            { a: 1, b: "x", c: "u1" },
+            { a: 2, b: "x", c: "u2" },
+            { a: 3, b: "y", c: "u3" }
+        ]);
+        deepEqual(await testdb.consumption.orderBy("b").uniqueKeys(), ["x", "y"], "non-empty secondary index returns deduplicated keys");
+        ok(seenDirections.includes("nextunique"), "unique cursor is used once secondary index is non-empty");
+    } finally {
+        if (uaDescriptor) {
+            Object.defineProperty(navigator, "userAgent", uaDescriptor);
+        } else {
+            delete navigator.userAgent;
+        }
+        if (origStoreOpenKeyCursor) IDBObjectStore.prototype.openKeyCursor = origStoreOpenKeyCursor;
+        IDBObjectStore.prototype.openCursor = origStoreOpenCursor;
+        if (origIndexOpenKeyCursor) IDBIndex.prototype.openKeyCursor = origIndexOpenKeyCursor;
+        IDBIndex.prototype.openCursor = origIndexOpenCursor;
+        testdb.close();
+        await Dexie.delete(dbName);
+    }
+});
