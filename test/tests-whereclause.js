@@ -160,6 +160,16 @@ asyncTest("startsWithAnyOf()", function () {
                 ok(result.some(function (x) { return x.path == '/var/bin'; }), '/var/bin');
 
                 //
+                // A prefix given after longer ones that start with it
+                //
+                return mippler(db.folders
+                    .where('path').startsWithAnyOf('/usr/local/bin', '/usr/local/src', '/usr/local/'))
+                    .toArray();
+            }).then(function(result) {
+                equal(result.length, 3, "startsWithAnyOf('/usr/local/bin', '/usr/local/src', '/usr/local/') should match 3 folders");
+                ok(result.some(function(x) { return x.path == '/usr/local/var'; }), '/usr/local/var');
+
+                //
                 // Some specialities
                 //
                 return Dexie.Promise.all(
@@ -659,6 +669,19 @@ asyncTest("inAnyOfRanges", function () {
             equal(result.length, 2, "Should give us two persons");
             equal(result[0].name, "Ylva", "First is Ylva");
             equal(result[1].name, "David", "Second is David");
+            // The last range covers the second one once it has been merged with the first
+            return db.friends.where("age").inAnyRange([[0, 1], [40, 41], [0, 100]]).toArray();
+        }).then(function (result) {
+            equal(result.map(function (f) { return f.name; }).join(','), "Tyra,Simon,Ylva,David,Ann-Sofie",
+                "Overlapping ranges given in any order should match like their union");
+            return db.friends.where("age").inAnyRange([[3, 40], [0, 40], [0, 0]], { includeUppers: true }).reverse().toArray();
+        }).then(function (result) {
+            equal(result.map(function (f) { return f.name; }).join(','), "Ylva,Simon,Tyra",
+                "A range lying within another one should not hide the rest");
+            var ranges = [[0, 1], [40, 41], [0, 100]];
+            return db.friends.where("age").inAnyRange(ranges).count().then(function () {
+                equal(JSON.stringify(ranges), "[[0,1],[40,41],[0,100]]", "The given ranges should be left as they were");
+            });
         });
     }).catch(function (err) {
         ok(false, err.stack || err);
