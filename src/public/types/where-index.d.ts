@@ -3,9 +3,11 @@ import { IndexableType } from './indexable-type';
 import { KeyPaths, KeyPathValue } from './keypaths';
 
 /** Key paths of each member of a union type (KeyPaths alone only sees the
- * properties that all members share).
+ * properties that all members share), plus numeric property names.
  */
-type UnionKeyPaths<T> = T extends any ? KeyPaths<Required<T>> : never;
+type UnionKeyPaths<T> = T extends any
+  ? KeyPaths<Required<T>> | `${keyof T & number}`
+  : never;
 
 /** Key paths of T that can be used as an index in Table.where().
  * ':id' always refers to the primary key.
@@ -17,12 +19,7 @@ type UnionKeyPaths<T> = T extends any ? KeyPaths<Required<T>> : never;
 export type WhereKeyPath<T> =
   IsStrictlyAny<T> extends true
     ? string
-    :
-        | KeyPaths<Required<T>>
-        | UnionKeyPaths<T>
-        | (keyof T & string)
-        | `${keyof T & number}`
-        | ':id';
+    : KeyPaths<Required<T>> | UnionKeyPaths<T> | (keyof T & string) | ':id';
 
 /** Each '+'-separated part of S, kept only if it is a key path of T. */
 type WhereCompoundParts<
@@ -49,18 +46,24 @@ export type WhereCompoundIndex<T, I extends string> =
  */
 type WhereValue<V> = V | (V extends readonly (infer E)[] ? E : never);
 
+/** Value of key path KP in each union member of T that has it.
+ * Numeric property names are looked up directly, as KeyPathValue reads them
+ * as array indexes.
+ */
+type WhereMemberValue<T, KP> = T extends any
+  ? KP extends `${infer N extends number}`
+    ? WhereValue<T[(KP | N) & keyof T]>
+    : KP extends KeyPaths<Required<T>>
+      ? WhereValue<KeyPathValue<Required<T>, KP>>
+      : never
+  : never;
+
 /** Value accepted for key path KP of T in Table.where({...}).
- * The direct property lookups resolve properties while T is still generic,
- * and properties with numeric names, which KeyPathValue does not resolve.
+ * The direct property lookup resolves properties while T is still generic.
  */
 type WhereCriteriaValue<T, KP> = KP extends ':id'
   ? IndexableType
-  :
-      | WhereValue<KeyPathValue<Required<T>, KP>>
-      | WhereValue<T[KP & keyof T]>
-      | (KP extends `${infer N extends number}`
-          ? WhereValue<T[N & keyof T]>
-          : never);
+  : WhereMemberValue<T, KP> | WhereValue<T[KP & keyof T]>;
 
 /** Equality criteria accepted by Table.where({...}).
  * K is the set of key paths used, inferred from the criteria object.

@@ -133,3 +133,20 @@ shapes.where('c');
 shapes.where({ c: 1 });
 // @ts-expect-error: wrong value type for a numeric property name
 numericTable.where({ '0': 'x' });
+
+// Union members: numeric keys and member-only values
+type Row =
+  | { id: number; 0: number; a: string; details: { city: string } }
+  | { id: number; b: string };
+declare const rows: Table<Row, number>;
+rows.where('0').equals(1);
+rows.where({ '0': 1 });
+rows.where({ a: 'x' });
+rows.where({ 'details.city': 'x' });
+rows.where({ b: 'x' });
+// @ts-expect-error: wrong value type for a member-only property
+rows.where({ a: 123 });
+// @ts-expect-error: wrong value type for a member-only nested property
+rows.where({ 'details.city': 1 });
+// @ts-expect-error: wrong value type for a member-only numeric property
+rows.where({ '0': 'x' });
