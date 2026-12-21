@@ -150,3 +150,10 @@ rows.where({ a: 123 });
 rows.where({ 'details.city': 1 });
 // @ts-expect-error: wrong value type for a member-only numeric property
 rows.where({ '0': 'x' });
+
+// Dotted path that starts with a numeric property name
+const dottedNumeric = db.table<{ id: number; '1': string[] }, number>('dottedNumeric');
+dottedNumeric.where('1.0').equals('x');
+dottedNumeric.where({ '1.0': 'x' });
+// @ts-expect-error: wrong value type for the array element
+dottedNumeric.where({ '1.0': 1 });

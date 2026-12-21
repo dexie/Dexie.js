@@ -47,12 +47,14 @@ export type WhereCompoundIndex<T, I extends string> =
 type WhereValue<V> = V | (V extends readonly (infer E)[] ? E : never);
 
 /** Value of key path KP in each union member of T that has it.
- * Numeric property names are looked up directly, as KeyPathValue reads them
- * as array indexes.
+ * Numeric property names ('0', not '1.0') are looked up directly, as
+ * KeyPathValue reads them as array indexes.
  */
 type WhereMemberValue<T, KP> = T extends any
   ? KP extends `${infer N extends number}`
-    ? WhereValue<T[(KP | N) & keyof T]>
+    ? `${N}` extends KP
+      ? WhereValue<T[(KP | N) & keyof T]>
+      : WhereValue<KeyPathValue<Required<T>, KP & KeyPaths<Required<T>>>>
     : KP extends KeyPaths<Required<T>>
       ? WhereValue<KeyPathValue<Required<T>, KP>>
       : never
