@@ -20,7 +20,8 @@ class WhereDB extends Dexie {
   constructor() {
     super('WhereDB');
     this.version(1).stores({
-      people: '++id, name, age, *tags, address.city, [name+age], [name+age+address.city]',
+      people:
+        '++id, name, age, *tags, address.city, [name+age], [name+age+address.city]',
       loose: '++id',
     });
   }
@@ -75,3 +76,60 @@ db.loose.where(['a', 'b']).equals([1, 2]);
 db.loose.where({ anything: 1, 'some.path': 'x' });
 db.table('other').where('whatever').equals(1);
 db.table('other').where({ whatever: 1 });
+
+// Generic helpers: properties declared by the constraint can be queried
+// while T is still generic.
+function queryGeneric<T extends { id: number; name: string }>(
+  table: Table<T, number>,
+  value: T['name']
+) {
+  table.where('name').equals('x');
+  table.where(':id').equals(1);
+  table.where({ name: value });
+  table.where({ id: 1, name: value });
+  table.where({ ':id': 1 });
+  table.where('[id+name]').equals([1, 'x']);
+  table.where(['id', 'name']).equals([1, 'x']);
+  // @ts-expect-error: not declared by the constraint
+  table.where('nam');
+  // @ts-expect-error: not declared by the constraint
+  table.where('[id+nam]');
+}
+
+// Criteria passed as a variable
+const partialPerson: Partial<Person> = { name: 'x' };
+db.people.where(partialPerson);
+
+// Properties with numeric names
+interface NumericKeys {
+  id: number;
+  0: number;
+  '1': string;
+}
+declare const numericTable: Table<NumericKeys, number>;
+numericTable.where('0').equals(1);
+numericTable.where('1').equals('x');
+numericTable.where('[id+0]').equals([1, 2]);
+numericTable.where({ '0': 1 });
+numericTable.where({ '1': 'x' });
+// @ts-expect-error: wrong value type for a numeric property name
+numericTable.where({ '1': 2 });
+// @ts-expect-error: unknown numeric property name
+numericTable.where('2');
+
+// Union entity types: properties of every member are accepted
+type Shape =
+  | { id: number; kind: 'a'; a: string }
+  | { id: number; kind: 'b'; b: number };
+declare const shapes: Table<Shape, number>;
+shapes.where('kind').equals('a');
+shapes.where('a').equals('x');
+shapes.where('b').equals(1);
+shapes.where('[kind+a]').equals(['a', 'x']);
+shapes.where({ a: 'x' });
+// @ts-expect-error: not a property of any member
+shapes.where('c');
+// @ts-expect-error: not a property of any member
+shapes.where({ c: 1 });
+// @ts-expect-error: wrong value type for a numeric property name
+numericTable.where({ '0': 'x' });

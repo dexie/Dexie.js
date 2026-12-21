@@ -36,7 +36,9 @@ export interface Table<T = any, TKey = any, TInsertType = T> {
   where<I extends `[${string}]`>(
     index: I & WhereCompoundIndex<T, I>
   ): WhereClause<T, TKey, TInsertType>;
-  where(equalityCriterias: WhereCriteria<T>): Collection<T, TKey, TInsertType>;
+  where<K extends WhereKeyPath<T>>(
+    equalityCriterias: WhereCriteria<T, K>
+  ): Collection<T, TKey, TInsertType>;
 
   filter(fn: (obj: T) => boolean): Collection<T, TKey, TInsertType>;
 
