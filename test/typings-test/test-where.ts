@@ -157,3 +157,15 @@ dottedNumeric.where('1.0').equals('x');
 dottedNumeric.where({ '1.0': 'x' });
 // @ts-expect-error: wrong value type for the array element
 dottedNumeric.where({ '1.0': 1 });
+
+// Property names that parse as numbers but are not written like one
+const oddNumeric = db.table<
+  { id: number; '01': string } | { id: number; '1e2': number },
+  number
+>('oddNumeric');
+oddNumeric.where({ '01': 'x' });
+oddNumeric.where({ '1e2': 1 });
+// @ts-expect-error: wrong value type
+oddNumeric.where({ '01': 1 });
+// @ts-expect-error: wrong value type
+oddNumeric.where({ '1e2': 'x' });
