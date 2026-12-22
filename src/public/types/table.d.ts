@@ -9,6 +9,7 @@ import { IndexableType } from './indexable-type';
 import { DBCoreTable } from './dbcore';
 import { Dexie } from './dexie';
 import { UpdateSpec } from './update-spec';
+import { WhereCompoundIndex, WhereCriteria, WhereKeyPath } from './where-index';
 
 export interface Table<T = any, TKey = any, TInsertType = T> {
   db: Dexie;
@@ -29,10 +30,15 @@ export interface Table<T = any, TKey = any, TInsertType = T> {
     equalityCriterias: { [key: string]: any },
     thenShortcut: ThenShortcut<T | undefined, R>
   ): PromiseExtended<R>;
-  where(index: string | string[]): WhereClause<T, TKey, TInsertType>;
-  where(equalityCriterias: {
-    [key: string]: any;
-  }): Collection<T, TKey, TInsertType>;
+  where(
+    index: WhereKeyPath<T> | WhereKeyPath<T>[]
+  ): WhereClause<T, TKey, TInsertType>;
+  where<I extends `[${string}]`>(
+    index: I & WhereCompoundIndex<T, I>
+  ): WhereClause<T, TKey, TInsertType>;
+  where<K extends WhereKeyPath<T>>(
+    equalityCriterias: WhereCriteria<T, K>
+  ): Collection<T, TKey, TInsertType>;
 
   filter(fn: (obj: T) => boolean): Collection<T, TKey, TInsertType>;
 

@@ -6,6 +6,7 @@
 import Dexie, { EntityTable, IndexableType, Table, add, replacePrefix } from '../../dist/dexie'; // Imports the source Dexie.d.ts file
 import './test-extend-dexie';
 import './test-updatespec';
+import './test-where';
 import * as Y from 'yjs';
 
 // constructor overloads:

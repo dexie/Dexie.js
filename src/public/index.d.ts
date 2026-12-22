@@ -31,6 +31,11 @@ export { PropModification, PropModSpec };
 export * from './types/entity';
 export * from './types/entity-table';
 export { UpdateSpec } from './types/update-spec';
+export type {
+  WhereKeyPath,
+  WhereCompoundIndex,
+  WhereCriteria,
+} from './types/where-index';
 export * from './types/insert-type';
 
 // Alias of Table and Collection in order to be able to refer them from module below...
