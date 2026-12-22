@@ -296,7 +296,6 @@ export class WhereClause implements IWhereClause {
     const cmp = this._cmp,
       ascending = this._ascending,
       descending = this._descending,
-      min = this._min,
       max = this._max;
 
     if (ranges.length === 0) return emptyCollection(this);
@@ -317,19 +316,15 @@ export class WhereClause implements IWhereClause {
     const includeLowers = !options || options.includeLowers !== false; // Default to true
     const includeUppers = options && options.includeUppers === true; // Default to false
 
-    function addRange(ranges, newRange) {
-      let i = 0,
-        l = ranges.length;
-      for (; i < l; ++i) {
-        const range = ranges[i];
-        if (cmp(newRange[0], range[1]) < 0 && cmp(newRange[1], range[0]) > 0) {
-          range[0] = min(range[0], newRange[0]);
-          range[1] = max(range[1], newRange[1]);
-          break;
-        }
+    function addRange(set, range) {
+      const last = set[set.length - 1];
+      if (last && (cmp(range[0], last[1]) < 0 || cmp(range[1], last[1]) <= 0)) {
+        // Overlaps the previous range or lies within it
+        last[1] = max(last[1], range[1]);
+      } else {
+        set.push(range);
       }
-      if (i === l) ranges.push(newRange);
-      return ranges;
+      return set;
     }
 
     let sortDirection = ascending;
@@ -337,11 +332,16 @@ export class WhereClause implements IWhereClause {
       return sortDirection(a[0], b[0]);
     }
 
-    // Join overlapping ranges
+    // Join overlapping ranges. Sorting by lower bound (then by upper bound,
+    // descending) first lets each range be merged into the one before it,
+    // so the result is sorted and free of overlaps, whatever the input order.
+    // Copies are merged, so the caller's arrays are left as they were.
     let set;
     try {
-      set = ranges.reduce(addRange, []);
-      set.sort(rangeSorter);
+      set = ranges
+        .map((range) => [range[0], range[1]])
+        .sort((a, b) => ascending(a[0], b[0]) || descending(a[1], b[1]))
+        .reduce(addRange, []);
     } catch (ex) {
       return fail(this, INVALID_KEY_ARGUMENT);
     }
