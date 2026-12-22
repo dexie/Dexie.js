@@ -169,3 +169,9 @@ oddNumeric.where({ '1e2': 1 });
 oddNumeric.where({ '01': 1 });
 // @ts-expect-error: wrong value type
 oddNumeric.where({ '1e2': 'x' });
+
+// Dotted path that is also a valid number ('1.5')
+dottedNumeric.where('1.5').equals('x');
+dottedNumeric.where({ '1.5': 'x' });
+// @ts-expect-error: wrong value type for the array element
+dottedNumeric.where({ '1.5': 1 });

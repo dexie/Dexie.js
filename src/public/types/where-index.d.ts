@@ -49,14 +49,14 @@ type WhereValue<V> = V | (V extends readonly (infer E)[] ? E : never);
 /** Value of key path KP in each union member of T that has it.
  * Property names are looked up directly first (this covers names like '01'
  * or '1e2'). A numeric name like '0' is also looked up as the number key 0.
- * Other paths (like '1.0' into an array) go through KeyPathValue.
+ * Other paths (like '1.0' or '1.5' into an array) go through KeyPathValue.
  */
 type WhereMemberValue<T, KP> = T extends any
   ? KP extends keyof T
     ? WhereValue<T[KP]>
     : KP extends `${infer N extends number}`
-      ? `${N}` extends KP
-        ? WhereValue<T[N & keyof T]>
+      ? N extends keyof T
+        ? WhereValue<T[N]>
         : WhereValue<KeyPathValue<Required<T>, KP & KeyPaths<Required<T>>>>
       : KP extends KeyPaths<Required<T>>
         ? WhereValue<KeyPathValue<Required<T>, KP>>
