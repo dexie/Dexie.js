@@ -636,6 +636,32 @@ promisedTest("Issue 1381: Collection.filter().primaryKeys() on virtual index", a
     equal(ids[0], 1000, "The ID is 1000");
 });
 
+promisedTest("Issue 1572: Errors thrown while iterating a collection should reject the operation", async () => {
+    const assertRejects = async (operation, message) => {
+        try {
+            await operation();
+            ok(false, `${message} should have rejected`);
+        } catch (error) {
+            equal(error.message, "Oops!", `${message} rejected with the thrown error`);
+        }
+    };
+    const thrower = () => { throw new Error("Oops!"); };
+
+    db.users.hook("reading", thrower);
+    try {
+        await assertRejects(() => db.users.toArray(), "toArray()");
+        await assertRejects(() => db.users.orderBy("id").filter(() => true).toArray(), "filter().toArray()");
+        await assertRejects(() => db.users.where("id").equals(1).or("id").equals(2).toArray(), "or().toArray()");
+    } finally {
+        db.users.hook("reading").unsubscribe(thrower);
+    }
+
+    let calls = 0;
+    await assertRejects(() => db.users.each(() => { ++calls; thrower(); }), "each() with a throwing callback");
+    equal(calls, 1, "Iteration stopped at the first error");
+    equal(await db.users.filter(() => true).count(), 2, "Reading works again without the failing hook");
+});
+
 promisedTest("Collection.modify() with replace", async () => {
     await db.users.bulkAdd([
         {id: 1000, foo: "A", parentPath: "A/B/C"},
