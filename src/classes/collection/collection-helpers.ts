@@ -140,12 +140,18 @@ function iterate(
   // Apply valueMapper (hook('reading') or mappped class)
   var mappedFn = valueMapper ? (x, c, a) => fn(valueMapper(x), c, a) : fn;
   // Wrap fn with PSD and microtick stuff from Promise.
-  var wrappedFn = wrap(mappedFn);
+  // Without an errorCatcher, wrap() would swallow errors from fn or valueMapper.
+  var onError: (e: any) => void;
+  var wrappedFn = wrap(mappedFn, (e) => onError(e));
 
   return cursorPromise.then((cursor) => {
     if (cursor) {
       return cursor.start(() => {
         var c = () => cursor.continue();
+        onError = (e) => {
+          cursor.fail(e);
+          c = nop;
+        };
         if (
           !filter ||
           filter(
@@ -155,10 +161,7 @@ function iterate(
               cursor.stop(val);
               c = nop;
             },
-            (e) => {
-              cursor.fail(e);
-              c = nop;
-            }
+            onError
           )
         )
           wrappedFn(cursor.value, cursor, (advancer) => (c = advancer));
