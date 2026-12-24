@@ -67,6 +67,12 @@
   },
   "overrides": {
     "glob": "^14.0.7",
+    "gh-pages": {
+      "globby": {
+        "glob": "^7.2.3",
+        "minimatch": "^3.1.5"
+      }
+    },
     "magic-string": "^0.30.21",
     "sourcemap-codec": "npm:@jridgewell/sourcemap-codec@^1.5.0",
     "source-map": "^0.7.4",
