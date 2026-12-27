@@ -154,7 +154,8 @@ export async function importInto(
           Dexie.ignoreTransaction(() => progressCallback(progress));
         }
         const tableName = tableExport.tableName;
-        const table = db.table(tableName);
+        // Don't use db.table() here - it throws if the table doesn't exist.
+        const table = db.tables.find((t) => t.name === tableName);
         const tableSchemaStr = dbExport.tables.filter(
           (t) => t.name === tableName
         )[0].schema;
@@ -163,7 +164,9 @@ export async function importInto(
             throw new Error(
               `Exported table ${tableExport.tableName} is missing in installed database`
             );
-          else continue;
+          // Free up RAM, keep the last row since it may be incomplete.
+          tableExport.rows.splice(0, tableExport.rows.length - 1);
+          continue;
         }
         // A hidden (non-inbound, implicit) primary key is represented as an
         // empty string in Dexie's own schema (table.schema.primKey.src).
