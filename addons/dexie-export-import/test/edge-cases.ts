@@ -217,3 +217,73 @@ promisedTest('import-into (issue #1342)', async () => {
 
   await Dexie.delete(DATABASE_NAME);
 });
+
+promisedTest(
+  'filter and transform apply to the values of tables with outbound keys on import',
+  async () => {
+    await Dexie.delete(DATABASE_NAME);
+    const db = new Dexie(DATABASE_NAME);
+    try {
+      db.version(1).stores({ settings: '' }); // outbound primary key
+      const settings = db.table('settings');
+      await settings.bulkAdd(
+        ['dark', 'secret', 'sv'],
+        ['theme', 'token', 'lang']
+      );
+      const blob = await db.export();
+      const getAll = async () => [
+        await settings.toCollection().primaryKeys(),
+        await settings.toArray(),
+      ];
+
+      await importInto(db, blob, {
+        clearTablesBeforeImport: true,
+        filter: (_table, _value, key) => key !== 'theme',
+      });
+      deepEqual(
+        await getAll(),
+        [
+          ['lang', 'token'],
+          ['sv', 'secret'],
+        ],
+        'Only the rows accepted by filter were imported'
+      );
+
+      await importInto(db, blob, {
+        clearTablesBeforeImport: true,
+        transform: (_table, value, key) => ({
+          key: 'my-' + key,
+          value: value.toUpperCase(),
+        }),
+      });
+      deepEqual(
+        await getAll(),
+        [
+          ['my-lang', 'my-theme', 'my-token'],
+          ['SV', 'DARK', 'SECRET'],
+        ],
+        'Both the keys and the values returned by transform were imported'
+      );
+
+      await importInto(db, blob, {
+        clearTablesBeforeImport: true,
+        filter: (_table, _value, key) => key !== 'theme',
+        transform: (_table, value, key) => ({
+          key,
+          value: value.toUpperCase(),
+        }),
+      });
+      deepEqual(
+        await getAll(),
+        [
+          ['lang', 'token'],
+          ['SV', 'SECRET'],
+        ],
+        'filter and transform can be combined'
+      );
+    } finally {
+      db.close();
+      await Dexie.delete(DATABASE_NAME);
+    }
+  }
+);

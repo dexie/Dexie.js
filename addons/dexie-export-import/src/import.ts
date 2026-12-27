@@ -217,7 +217,10 @@ export async function importInto(
         }
         const [keys, values] = tableExport.inbound
           ? [undefined, filteredRows]
-          : [filteredRows.map((row) => row[0]), rows.map((row) => row[1])];
+          : [
+              filteredRows.map((row) => row[0]),
+              filteredRows.map((row) => row[1]),
+            ];
 
         if (options!.overwriteValues) await table.bulkPut(values, keys);
         else await table.bulkAdd(values, keys);
