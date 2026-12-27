@@ -164,7 +164,9 @@ export async function importInto(
             throw new Error(
               `Exported table ${tableExport.tableName} is missing in installed database`
             );
-          else continue;
+          // Free up RAM, keep the last row since it may be incomplete.
+          tableExport.rows.splice(0, tableExport.rows.length - 1);
+          continue;
         }
         // A hidden (non-inbound, implicit) primary key is represented as an
         // empty string in Dexie's own schema (table.schema.primKey.src).

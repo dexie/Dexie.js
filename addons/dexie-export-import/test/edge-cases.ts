@@ -4,6 +4,7 @@ import { module, asyncTest, start, stop, strictEqual, ok, equal } from 'qunit';
 import { promisedTest, readBlob, readBlobBinary, deepEqual } from './tools';
 import { getSimpleImportData } from './test-data';
 import { importInto } from '../src';
+import { JsonStream } from '../src/json-stream';
 import { DexieExportJsonStructure } from '../src/json-structure';
 
 module('edge-cases');
@@ -237,6 +238,61 @@ promisedTest(
           `The other table was imported (chunkSizeBytes: ${chunkSizeBytes})`
         );
       }
+    } finally {
+      source.close();
+      target.close();
+      await Dexie.delete(DATABASE_NAME);
+      await Dexie.delete(TARGET_NAME);
+    }
+  }
+);
+
+promisedTest(
+  'acceptMissingTables does not keep the rows of a missing table in memory',
+  async () => {
+    const TARGET_NAME = DATABASE_NAME + '-target';
+    await Dexie.delete(DATABASE_NAME);
+    await Dexie.delete(TARGET_NAME);
+    const source = new Dexie(DATABASE_NAME);
+    const target = new Dexie(TARGET_NAME);
+    try {
+      source.version(1).stores({ drafts: 'id', friends: 'id' });
+      await source
+        .table('drafts')
+        .bulkAdd(Array.from({ length: 100 }, (_, id) => ({ id, text: 'draft' })));
+      await source.table('friends').add({ id: 1, name: 'Alice' });
+      const blob = await source.export();
+      target.version(1).stores({ friends: 'id' });
+
+      // Record how many rows of the missing table are held after each chunk.
+      const stream = JsonStream<DexieExportJsonStructure>(blob);
+      const pullAsync = stream.pullAsync;
+      let maxRows = 0;
+      stream.pullAsync = async (numBytes) => {
+        const result = await pullAsync(numBytes);
+        const drafts =
+          result.data &&
+          result.data.data &&
+          result.data.data.find((t) => t.tableName === 'drafts');
+        if (drafts && drafts.rows)
+          maxRows = Math.max(maxRows, drafts.rows.length);
+        return result;
+      };
+
+      await importInto(target, stream, {
+        acceptNameDiff: true,
+        acceptMissingTables: true,
+        chunkSizeBytes: 100,
+      });
+      ok(
+        maxRows > 0 && maxRows < 10,
+        `Only a few of the 100 rows are held at a time (max: ${maxRows})`
+      );
+      deepEqual(
+        await target.table('friends').toArray(),
+        [{ id: 1, name: 'Alice' }],
+        'The other table was imported'
+      );
     } finally {
       source.close();
       target.close();
