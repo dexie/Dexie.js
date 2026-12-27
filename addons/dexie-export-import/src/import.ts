@@ -154,7 +154,8 @@ export async function importInto(
           Dexie.ignoreTransaction(() => progressCallback(progress));
         }
         const tableName = tableExport.tableName;
-        const table = db.table(tableName);
+        // Don't use db.table() here - it throws if the table doesn't exist.
+        const table = db.tables.find((t) => t.name === tableName);
         const tableSchemaStr = dbExport.tables.filter(
           (t) => t.name === tableName
         )[0].schema;

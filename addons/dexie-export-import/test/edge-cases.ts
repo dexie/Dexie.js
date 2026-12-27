@@ -189,6 +189,63 @@ promisedTest(
   }
 );
 
+promisedTest(
+  'acceptMissingTables skips exported tables that the database does not have',
+  async () => {
+    const TARGET_NAME = DATABASE_NAME + '-target';
+    await Dexie.delete(DATABASE_NAME);
+    await Dexie.delete(TARGET_NAME);
+    const source = new Dexie(DATABASE_NAME);
+    const target = new Dexie(TARGET_NAME);
+    try {
+      source.version(1).stores({ drafts: 'id', friends: 'id' });
+      await source
+        .table('drafts')
+        .bulkAdd(Array.from({ length: 20 }, (_, id) => ({ id, text: 'draft' })));
+      await source.table('friends').bulkAdd([
+        { id: 1, name: 'Alice' },
+        { id: 2, name: 'Bob' },
+      ]);
+      const blob = await source.export();
+      target.version(1).stores({ friends: 'id' });
+
+      try {
+        await importInto(target, blob, { acceptNameDiff: true });
+        ok(false, 'Should not import without acceptMissingTables');
+      } catch (error) {
+        equal(
+          error.message,
+          'Exported table drafts is missing in installed database',
+          'Fails without acceptMissingTables'
+        );
+      }
+
+      // The small chunk size splits the rows of the missing table.
+      for (const chunkSizeBytes of [undefined, 50]) {
+        await importInto(target, blob, {
+          acceptNameDiff: true,
+          acceptMissingTables: true,
+          clearTablesBeforeImport: true,
+          chunkSizeBytes,
+        });
+        deepEqual(
+          await target.table('friends').toArray(),
+          [
+            { id: 1, name: 'Alice' },
+            { id: 2, name: 'Bob' },
+          ],
+          `The other table was imported (chunkSizeBytes: ${chunkSizeBytes})`
+        );
+      }
+    } finally {
+      source.close();
+      target.close();
+      await Dexie.delete(DATABASE_NAME);
+      await Dexie.delete(TARGET_NAME);
+    }
+  }
+);
+
 promisedTest('import-into (issue #1342)', async () => {
   const blob = new Blob([JSON.stringify(IMPORT_DATA)]);
 
