@@ -37,6 +37,7 @@ import { downloadYDocsFromServer } from '../yjs/downloadYDocsFromServer';
 import { applyServerSchema } from '../mergePersistedSchema';
 import { UpdateSpec } from 'dexie';
 import { loadCachedAccessToken } from './loadCachedAccessToken';
+import type { TXExpandos } from '../types/TXExpandos';
 
 export const CURRENT_SYNC_WORKER = 'currentSyncWorker';
 
@@ -152,10 +153,11 @@ async function _sync(
     if (justCheckIfNeeded) return true;
     //console.debug('sync doSyncify is true');
     await db.transaction('rw', tablesToSyncify, async (tx) => {
-      // @ts-ignore
-      tx.idbtrans.disableChangeTracking = true;
-      // @ts-ignore
-      tx.idbtrans.disableAccessControl = true; // TODO: Take care of this flag in access control middleware!
+      const trans = tx.idbtrans as IDBTransaction & TXExpandos;
+      trans.disableChangeTracking = true;
+      trans.disableAccessControl = true; // TODO: Take care of this flag in access control middleware!
+      // Syncification rewrites metadata and keeps blob references as stored.
+      trans.disableBlobResolve = true;
       await modifyLocalObjectsWithNewUserId(
         tablesToSyncify,
         currentUser,
@@ -168,7 +170,7 @@ async function _sync(
   // List changes to sync
   //
   const [clientChangeSet, syncState, baseRevs, { yMessages, lastUpdateIds }] =
-    await db.transaction('r', db.tables, async () => {
+    await db.transaction('r', db.tables, async (tx) => {
       const syncState = await db.getPersistedSyncState();
       let baseRevs = await db.$baseRevs.toArray();
 
@@ -184,6 +186,7 @@ async function _sync(
       );
       throwIfCancelled(cancelToken);
       if (doSyncify) {
+        (tx.idbtrans as IDBTransaction & TXExpandos).disableBlobResolve = true;
         const alreadySyncedRealms = [
           ...(persistedSyncState?.realms || []),
           ...(persistedSyncState?.inviteRealms || []),
