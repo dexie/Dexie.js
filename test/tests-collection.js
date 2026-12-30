@@ -78,6 +78,31 @@ asyncTest("toArray", 3, function () {
         ok(false, e);
     }).finally(start);
 });
+spawnedTest("sortBy with missing and null intermediate properties", function* () {
+    yield db.users.bulkAdd([
+        { id: 3, profile: { name: "Zoe" } },
+        { id: 4 },
+        { id: 5, profile: null },
+        { id: 6, profile: { name: "Amy" } }
+    ]);
+    const users = yield db.users.where("id").above(2).sortBy("profile.name");
+    deepEqual(users.map(user => user.id), [4, 5, 6, 3], "Keep users without a profile and sort the named users");
+});
+
+spawnedTest("sortBy with missing and numeric keys in both directions", function* () {
+    yield db.users.bulkAdd([
+        { id: 3, profile: { age: 40 } },
+        { id: 4 },
+        { id: 5, profile: {} },
+        { id: 6, profile: { age: 20 } }
+    ]);
+    const users = db.users.where("id").above(2);
+    const ascending = yield users.sortBy("profile.age");
+    const descending = yield users.reverse().sortBy("profile.age");
+    deepEqual(ascending.map(user => user.id), [4, 5, 6, 3], "Missing ages first");
+    deepEqual(descending.map(user => user.id), [3, 6, 5, 4], "Missing ages last");
+});
+
 asyncTest("limit", 6, function () {
     db.transaction("r", db.users, function () {
         db.users.orderBy("last").limit(1).toArray(function (a) {
