@@ -193,6 +193,8 @@ export class Collection implements ICollection {
     function sorter(a, b) {
       var aVal = getval(a, lastIndex),
         bVal = getval(b, lastIndex);
+      if (aVal === undefined) return bVal === undefined ? 0 : -order;
+      if (bVal === undefined) return order;
       return cmp(aVal, bVal) * order;
     }
     return this.toArray(function (a) {
