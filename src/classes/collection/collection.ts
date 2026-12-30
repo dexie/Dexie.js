@@ -184,6 +184,7 @@ export class Collection implements ICollection {
       lastPart = parts[0],
       lastIndex = parts.length - 1;
     function getval(obj, i) {
+      if (obj == null) return undefined;
       if (i) return getval(obj[parts[i]], i - 1);
       return obj[lastPart];
     }
