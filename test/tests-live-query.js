@@ -880,10 +880,12 @@ promisedTest("primaryKeys emits for generated keys in partial bulkAdd despite ot
     deepEqual(log, [[]], "Initially empty range");
 
     signal = new Signal();
-    await table.bulkAdd([{id: firstKey, name: "Duplicate"}, {name: "Bob"}]).catch(error => {
-      equal(error.failuresByPos[0].name, "ConstraintError", "Only the duplicate should fail");
-      equal(Object.keys(error.failuresByPos).length, 1, "Exactly one failed insert");
-    });
+    const bulkError = await table.bulkAdd([{id: firstKey, name: "Duplicate"}, {name: "Bob"}])
+      .then(() => null, error => error);
+    ok(bulkError instanceof Dexie.BulkError, "Partial bulkAdd rejects with BulkError");
+    equal(bulkError?.failuresByPos?.[0]?.name, "ConstraintError", "Only the duplicate should fail");
+    equal(Object.keys(bulkError?.failuresByPos ?? {}).length, 1, "Exactly one failed insert");
+    equal((await table.get(firstKey)).name, "Alice", "Duplicate did not replace the original record");
     await waitForEmission();
     const keys = await table.where("id").above(firstKey).primaryKeys();
     equal(keys.length, 1, "One generated primary key was inserted in the range");
