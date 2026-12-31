@@ -6,7 +6,7 @@ import {
   VERSION,
 } from './json-structure';
 import { TSON } from './tson';
-import { JsonStream } from './json-stream';
+import { JsonStream, isIncomplete } from './json-stream';
 
 export interface StaticImportOptions {
   noTransaction?: boolean;
@@ -143,10 +143,7 @@ export async function importInto(
       for (const tableExport of dbExport.data) {
         if (skipTables.includes(tableExport.tableName)) continue;
         if (!tableExport.rows) break; // Need to pull more!
-        if (
-          !(tableExport.rows as any).incomplete &&
-          tableExport.rows.length === 0
-        )
+        if (!isIncomplete(tableExport.rows) && tableExport.rows.length === 0)
           continue;
 
         if (progressCallback) {
@@ -190,7 +187,7 @@ export async function importInto(
         const rows: any[] = [];
         for (let i = 0; i < sourceRows.length; i++) {
           const obj = sourceRows[i];
-          if (!obj.incomplete) {
+          if (!isIncomplete(obj)) {
             rows.push(TSON.revive(obj));
           } else {
             break;
@@ -233,7 +230,7 @@ export async function importInto(
       while (
         dbExport.data.length > 0 &&
         dbExport.data[0].rows &&
-        !(dbExport.data[0].rows as any).incomplete
+        !isIncomplete(dbExport.data[0].rows)
       ) {
         // We've already imported all rows from the first table. Delete its occurrence
         dbExport.data.splice(0, 1);
