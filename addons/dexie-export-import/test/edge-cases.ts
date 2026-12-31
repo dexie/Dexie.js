@@ -217,3 +217,76 @@ promisedTest('import-into (issue #1342)', async () => {
 
   await Dexie.delete(DATABASE_NAME);
 });
+
+promisedTest('export blobs under names with ".", "~" or "$"', async () => {
+  const blob = (text: string) => new Blob([text], { type: 'text/plain' });
+
+  // Replaces blobs with their content to make rows comparable.
+  const readBlobs = async (value: any): Promise<any> => {
+    if (value instanceof Blob) return [value.type, await readBlob(value)];
+    if (!value || typeof value !== 'object') return value;
+    const result = Array.isArray(value) ? [] : {};
+    for (const key of Object.keys(value)) {
+      result[key] = await readBlobs(value[key]);
+    }
+    return result;
+  };
+
+  const folders = [
+    { id: 1, files: { 'a.txt': blob('first'), 'b.c.txt': blob('second') } },
+    { id: 2, 'v1.0': { list: [blob('third')] }, '~tmp': blob('fourth') },
+    { id: 3, 'a~1b': blob('fifth'), 'a~0b': { '': blob('sixth') } },
+    // The path to the blob, "a.b", is also the name of another property:
+    { id: 4, a: { b: blob('seventh') }, 'a.b': { note: 'not a blob' } },
+    { id: 5, $: blob('eighth') },
+  ];
+  const expectedFolders = await readBlobs(folders);
+  const outbound = { 'a.txt': blob('ninth'), $: blob('tenth') };
+  const expectedOutbound = await readBlobs(outbound);
+
+  await Dexie.delete(DATABASE_NAME);
+  const db = new Dexie(DATABASE_NAME);
+  try {
+    db.version(1).stores({ folders: 'id', outbound: '' });
+    await db.table('folders').bulkAdd(folders);
+    await db.table('outbound').add(outbound, 'key');
+
+    const exportBlob = await db.export();
+    await db.import(exportBlob, { clearTablesBeforeImport: true });
+
+    deepEqual(
+      await readBlobs(await db.table('folders').toArray()),
+      expectedFolders,
+      'Blobs in rows with inbound keys are intact'
+    );
+    deepEqual(
+      await readBlobs(await db.table('outbound').get('key')),
+      expectedOutbound,
+      'Blobs in a row with an outbound key are intact'
+    );
+  } finally {
+    db.close();
+    await Dexie.delete(DATABASE_NAME);
+  }
+});
+
+promisedTest('export a row that is a blob', async () => {
+  const text = 'The row itself';
+
+  await Dexie.delete(DATABASE_NAME);
+  const db = new Dexie(DATABASE_NAME);
+  try {
+    // Blobs have a "size" property that can be used as inbound key.
+    db.version(1).stores({ blobs: 'size' });
+    await db.table('blobs').add(new Blob([text]));
+
+    const exportBlob = await db.export();
+    await db.import(exportBlob, { clearTablesBeforeImport: true });
+
+    const blob = await db.table('blobs').get(text.length);
+    equal(await readBlob(blob), text, 'The blob is intact');
+  } finally {
+    db.close();
+    await Dexie.delete(DATABASE_NAME);
+  }
+});

@@ -4,7 +4,6 @@ import {
   encode as encodeB64,
   decode as decodeB64,
 } from 'base64-arraybuffer-es6';
-import Dexie from 'dexie';
 import { readBlobSync, readBlobAsync } from './helpers';
 import typedArray from './tson-typed-array';
 import arrayBuffer from './tson-arraybuffer';
@@ -70,15 +69,22 @@ TSON.finalize = async (items?: any[]) => {
       // and lookup the data slice they point at.
       if (item.$types) {
         let types = item.$types;
-        const arrayType = types.$;
-        if (arrayType) types = types.$;
+        let root = item;
+        // Arrays, for example, are wrapped: { $: row, $types: { $: types } }
+        if (typeof types.$ === 'object') {
+          types = types.$;
+          root = item.$;
+        }
         for (let keyPath in types) {
           const typeName = types[keyPath];
           const typeSpec = TSON.types[typeName];
           if (typeSpec && typeSpec.finalize) {
-            const b = Dexie.getByKeyPath(
-              item,
-              arrayType ? '$.' + keyPath : keyPath
+            // Typeson escapes "." and "~" within the property names of a key path.
+            // If the row itself is a blob, its key path is "".
+            const names = keyPath || '' in root ? keyPath.split('.') : [];
+            const b = names.reduce(
+              (obj, name) => obj[Typeson.unescapeKeyPathComponent(name)],
+              root
             );
             typeSpec.finalize(b, allChunks.slice(b.data?.start, b.data?.end));
           }
