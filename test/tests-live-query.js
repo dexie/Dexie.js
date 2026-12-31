@@ -794,6 +794,107 @@ promisedTest("Issue 1821: liveQuery containing primaryKeys should not emit when 
   subscription.unsubscribe();
 });
 
+// Keep the same subscription alive through the mutation. A new subscription
+// could read the inserted key even when the original one never gets notified.
+for (const tableName of ["friends", "outbound"]) {
+  for (const method of ["add", "put", "bulkAdd", "bulkPut"]) {
+    promisedTest("primaryKeys emits after " + method + " generates a key in " + tableName, async () => {
+      const table = db.table(tableName);
+      await table.clear();
+      const firstKey = await table.add({name: "Alice"});
+      const log = [];
+      let signal = new Signal();
+      const subscription = liveQuery(() => table.toCollection().primaryKeys()).subscribe(result => {
+        log.push(result);
+        signal.resolve();
+      });
+      // Bound the wait so a missing notification fails without hanging the suite.
+      const waitForEmission = async () => {
+        let timer;
+        try {
+          await Promise.race([
+            signal.promise,
+            new Promise(resolve => { timer = setTimeout(resolve, 1000); })
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      try {
+        await waitForEmission();
+        deepEqual(log, [[firstKey]], "Initial key");
+
+        await table.update(firstKey, {name: "Anne"});
+        await new Promise(resolve => setTimeout(resolve, 25));
+        deepEqual(log, [[firstKey]], "Updating an existing value should not emit");
+
+        signal = new Signal();
+        const newKeys = method.startsWith("bulk")
+          ? await table[method]([{name: "Bob"}, {name: "Carol"}], {allKeys: true})
+          : [await table[method]({name: "Bob"})];
+        await waitForEmission();
+        const expected = [firstKey, ...newKeys];
+        deepEqual(await table.toCollection().primaryKeys(), expected, "Both initial and generated keys exist in IndexedDB");
+        deepEqual(log, [[firstKey], expected], "Generated primary keys should emit");
+
+        let aborted = false;
+        await db.transaction("rw", table, async tx => {
+          await table.add({name: "Aborted"});
+          tx.abort();
+        }).catch(() => {
+          aborted = true;
+        });
+        ok(aborted, "Explicit abort rejected the transaction");
+        await new Promise(resolve => setTimeout(resolve, 25));
+        deepEqual(await table.toCollection().primaryKeys(), expected, "Aborted insert did not persist");
+        deepEqual(log, [[firstKey], expected], "Aborted generated key should not emit");
+      } finally {
+        subscription.unsubscribe();
+      }
+    });
+  }
+}
+
+promisedTest("primaryKeys emits for generated keys in partial bulkAdd despite other failed keys", async () => {
+  const table = db.friends;
+  const firstKey = await table.add({name: "Alice"});
+  const log = [];
+  let signal = new Signal();
+  const subscription = liveQuery(() => table.where("id").above(firstKey).primaryKeys()).subscribe(result => {
+    log.push(result);
+    signal.resolve();
+  });
+  const waitForEmission = async () => {
+    let timer;
+    try {
+      await Promise.race([
+        signal.promise,
+        new Promise(resolve => { timer = setTimeout(resolve, 1000); })
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    await waitForEmission();
+    deepEqual(log, [[]], "Initially empty range");
+
+    signal = new Signal();
+    const bulkError = await table.bulkAdd([{id: firstKey, name: "Duplicate"}, {name: "Bob"}])
+      .then(() => null, error => error);
+    ok(bulkError instanceof Dexie.BulkError, "Partial bulkAdd rejects with BulkError");
+    equal(bulkError?.failuresByPos?.[0]?.name, "ConstraintError", "Only the duplicate should fail");
+    equal(Object.keys(bulkError?.failuresByPos ?? {}).length, 1, "Exactly one failed insert");
+    equal((await table.get(firstKey)).name, "Alice", "Duplicate did not replace the original record");
+    await waitForEmission();
+    const keys = await table.where("id").above(firstKey).primaryKeys();
+    equal(keys.length, 1, "One generated primary key was inserted in the range");
+    deepEqual(log, [[], keys], "Generated key in the range should emit despite the failed key");
+  } finally {
+    subscription.unsubscribe();
+  }
+});
+
 promisedTest("Issue 2067: useLiveQuery does not update when multiple items are deleted", async () => {
   let items = await db.items.reverse().toArray();
   deepEqual(items, [{id:3},{id:2},{id:1}], "Initial items are correct");
