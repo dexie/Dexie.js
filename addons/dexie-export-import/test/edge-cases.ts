@@ -217,3 +217,43 @@ promisedTest('import-into (issue #1342)', async () => {
 
   await Dexie.delete(DATABASE_NAME);
 });
+
+promisedTest('import keeps a property named "incomplete"', async () => {
+  // The importer used to mark partially parsed objects by setting a property
+  // named "incomplete" on them, which collided with application data.
+  const todos = [
+    { id: 1, incomplete: true, title: 'Buy milk' },
+    { id: 2, incomplete: false, title: 'Call mum' },
+    { id: 3, incomplete: 'yes', sub: { incomplete: 0, tags: ['a', 'b'] } },
+    { id: 4, title: 'No such property' },
+  ];
+  const settings = { incomplete: false, theme: 'dark' };
+
+  await Dexie.delete(DATABASE_NAME);
+  const db = new Dexie(DATABASE_NAME);
+  try {
+    db.version(1).stores({ todos: 'id', settings: '' });
+    await db.table('todos').bulkAdd(todos);
+    await db.table('settings').add(settings, 'ui');
+    const blob = await db.export();
+
+    // Small chunks make sure that rows are split between chunks.
+    for (const chunkSizeBytes of [undefined, 1, 7, 11, 64]) {
+      await db.import(blob, { chunkSizeBytes, clearTablesBeforeImport: true });
+      const chunkInfo = `(chunkSizeBytes: ${chunkSizeBytes})`;
+      deepEqual(
+        await db.table('todos').toArray(),
+        todos,
+        `Rows with inbound keys are intact ${chunkInfo}`
+      );
+      deepEqual(
+        await db.table('settings').get('ui'),
+        settings,
+        `Row with outbound key is intact ${chunkInfo}`
+      );
+    }
+  } finally {
+    db.close();
+    await Dexie.delete(DATABASE_NAME);
+  }
+});

@@ -9,6 +9,15 @@ export interface JsonStream<T> {
   result: Partial<T>;
 }
 
+// Objects and arrays that the parser has opened but not closed yet. Kept outside
+// of the parsed objects, as these may have an own property of any name.
+const incompleteObjects = new WeakSet<object>();
+
+/** Returns true if there is still more to parse of given object or array */
+export function isIncomplete(parsedObject: object): boolean {
+  return incompleteObjects.has(parsedObject);
+}
+
 export function JsonStream<T>(blob: Blob): JsonStream<T> {
   let pos = 0;
   const parser = JsonParser(true);
@@ -61,7 +70,7 @@ export function JsonParser(allowPartial: boolean) {
 
   parser.onopenobject = (newKey) => {
     const newObj = {};
-    (newObj as any).incomplete = true;
+    incompleteObjects.add(newObj);
     if (!result) result = newObj;
     if (obj) {
       stack.push([key, obj, array]);
@@ -81,7 +90,7 @@ export function JsonParser(allowPartial: boolean) {
   parser.onkey = (newKey) => (key = newKey);
   parser.onvalue = (value) => (array ? obj.push(value) : (obj[key!] = value));
   parser.oncloseobject = () => {
-    delete obj.incomplete;
+    incompleteObjects.delete(obj);
     key = null;
     if (--level === 0) {
       done = true;
@@ -99,7 +108,7 @@ export function JsonParser(allowPartial: boolean) {
   };
   parser.onopenarray = () => {
     const newObj = [];
-    (newObj as any).incomplete = true;
+    incompleteObjects.add(newObj);
     if (!result) result = newObj;
     if (obj) {
       stack.push([key, obj, array]);
@@ -117,7 +126,7 @@ export function JsonParser(allowPartial: boolean) {
     ++level;
   };
   parser.onclosearray = () => {
-    delete obj.incomplete;
+    incompleteObjects.delete(obj);
     key = null;
     if (--level === 0) {
       done = true;
