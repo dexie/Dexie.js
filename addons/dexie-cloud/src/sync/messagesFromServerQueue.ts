@@ -23,6 +23,41 @@ export type MessagesFromServerConsumer = ReturnType<
   typeof MessagesFromServerConsumer
 >;
 
+/**
+ * Decide whether a `changes` message whose `baseRev` does not match our current
+ * `serverRevision` means we must trigger a pull sync.
+ *
+ * Normally the mismatch is harmless: another local peer (the service worker, or a
+ * websocket channel in another tab) already advanced our syncState, and the `ready`
+ * message we send right after this carries the accurate revision, so the server will
+ * send a correct message next. In that case `msg.newRev` equals our `serverRevision`
+ * and we can safely ignore the message without a sync.
+ *
+ * But if `msg.newRev` is ahead of our `serverRevision`, the message carries changes we
+ * do not have yet. This happens when a `/sync` was answered, while the message was on
+ * its way, with a revision older than `msg.newRev`: the server does not resend those
+ * changes after the next `ready`. We must pull to catch up, or the change would only
+ * appear on the next mutation or when the app is reopened.
+ */
+export function shouldResyncAfterBaseRevMismatch(
+  msgBaseRev: unknown,
+  msgNewRev: unknown,
+  serverRevision: unknown
+): boolean {
+  if (
+    typeof msgBaseRev === 'string' && // v2 format
+    (typeof serverRevision === 'bigint' || // v1 format
+      typeof serverRevision === 'object') // v1 format old browser
+  ) {
+    // The server has migrated the revision format. Do a full sync to update it.
+    // If we don't sync now, we could get stuck in an endless loop.
+    return true;
+  }
+  // The message is newer than what we have: a sync answered with an older revision
+  // meanwhile, and the server will not resend it.
+  return msgNewRev !== serverRevision;
+}
+
 export function MessagesFromServerConsumer(db: DexieCloudDB) {
   const queue: WSConnectionMsg[] = [];
   const readyToServe = new BehaviorSubject(true);
@@ -163,21 +198,13 @@ export function MessagesFromServerConsumer(db: DexieCloudDB) {
                   console.debug(
                     `baseRev (${msg.baseRev}) differs from our serverRevision in syncState (${syncState.serverRevision})`
                   );
-                  // Should we trigger a sync now? No. This is a normal case
-                  // when another local peer (such as the SW or a websocket channel on other tab) has
-                  // updated syncState from new server information but we are not aware yet. It would
-                  // be unnescessary to do a sync in that case. Instead, the caller of this consumeQueue()
-                  // function will do readyToServe.next(true) right after this return, which will lead
-                  // to a "ready" message being sent to server with the new accurate serverRev we have,
-                  // so that the next message indeed will be correct.
                   if (
-                    typeof msg.baseRev === 'string' && // v2 format
-                    (typeof syncState.serverRevision === 'bigint' || // v1 format
-                      typeof syncState.serverRevision === 'object') // v1 format old browser
+                    shouldResyncAfterBaseRevMismatch(
+                      msg.baseRev,
+                      msg.newRev,
+                      syncState.serverRevision
+                    )
                   ) {
-                    // The reason for the diff seems to be that server has migrated the revision format.
-                    // Do a full sync to update revision format.
-                    // If we don't do a sync request now, we could stuck in an endless loop.
                     triggerSync(db, 'pull');
                   }
                   return false; // Ignore message

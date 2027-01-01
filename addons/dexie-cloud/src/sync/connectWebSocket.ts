@@ -2,6 +2,7 @@ import {
   BehaviorSubject,
   firstValueFrom,
   from,
+  fromEvent,
   Observable,
   of,
   throwError,
@@ -37,21 +38,31 @@ import {
 import { InvalidLicenseError } from '../InvalidLicenseError';
 import { read } from 'fs';
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * After a websocket error (often because the device went offline) we wait before
+ * reconnecting. We revive as soon as the network comes back (`online` event) or,
+ * a few seconds later, when the user does something. Without the `online` branch a
+ * device that is only being looked at would stay disconnected until the user touched
+ * the screen, so changes from other clients would not arrive.
+ */
+export function reviveReconnectSignal(): Observable<unknown> {
+  return merge(
+    typeof self !== 'undefined' ? fromEvent(self, 'online') : new Observable(),
+    of(null).pipe(
+      delay(3000),
+      switchMap(() => userDoesSomething)
+    )
+  );
 }
 
 async function waitAndReconnectWhenUserDoesSomething(error: Error) {
   console.error(
-    `WebSocket observable: error but revive when user does some active thing...`,
+    `WebSocket observable: error but revive when the network is back or the user does something...`,
     error
   );
-  // Sleep some seconds...
-  await sleep(3000);
-  // Wait til user does something (move mouse, tap, scroll, click etc)
-  console.debug('waiting for someone to do something');
-  await firstValueFrom(userDoesSomething);
-  console.debug('someone did something!');
+  console.debug('waiting for the network or for someone to do something');
+  await firstValueFrom(reviveReconnectSignal());
+  console.debug('reviving websocket connection');
 }
 
 export function connectWebSocket(db: DexieCloudDB) {
