@@ -66,7 +66,9 @@
     "workbox-build": "^7.4.0"
   },
   "overrides": {
-    "glob": "^13.0.6",
+    "glob": "^15.0.21",
+    "minimatch": "^11.0.33",
+    "parse5": "^8.1.1",
     "magic-string": "^0.30.21",
     "sourcemap-codec": "npm:@jridgewell/sourcemap-codec@^1.5.0",
     "source-map": "^0.7.4",
