@@ -13,8 +13,11 @@ module('issue-2400');
 promisedTest(
   'issue #2400: a message newer than our revision triggers a resync',
   async () => {
+    // Our baseRev (9) differs from serverRevision (10) — a real mismatch, as the
+    // production guard only reaches the helper when baseRev !== serverRevision — and
+    // newRev (11) is ahead of serverRevision (10), so changes are missing: must pull.
     equal(
-      shouldResyncAfterBaseRevMismatch('1:10', '1:11', '1:10'),
+      shouldResyncAfterBaseRevMismatch('1:9', '1:11', '1:10'),
       true,
       'newRev (11) ahead of our serverRevision (10): must pull'
     );
